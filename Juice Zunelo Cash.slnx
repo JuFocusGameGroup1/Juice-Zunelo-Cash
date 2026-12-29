@@ -1,0 +1,7 @@
+﻿<Solution>
+  <Project Path="JuiceZuneloCash.Editor.csproj" />
+  <Project Path="JuiceZuneloCash.Core.csproj" />
+  <Project Path="JuiceZuneloCash.Runtime.csproj" />
+  <Project Path="JuiceZuneloCash.Tests.EditMode.csproj" />
+  <Project Path="Assembly-CSharp-Editor.csproj" />
+</Solution>

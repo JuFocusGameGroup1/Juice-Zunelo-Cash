@@ -1,0 +1,266 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4414aab8cb83140af85ea2a41e1824b8, type: 3}
+  m_Name: GameArt
+  m_EditorClassIdentifier: 
+  _entries:
+  - Name: 10x
+    Sprite: {fileID: 21300000, guid: f62ad45f159e43cf8fab072d4c9c50d0, type: 3}
+  - Name: badge
+    Sprite: {fileID: 21300000, guid: b1a2a5471837417097e47d79e5671d17, type: 3}
+  - Name: bar_level
+    Sprite: {fileID: 21300000, guid: 70f6e4f6266142c28c0ba73be6c71ec6, type: 3}
+  - Name: bar_level_1
+    Sprite: {fileID: 21300000, guid: 43e3e8af30c843598dc4692b928d6ede, type: 3}
+  - Name: bar_loading
+    Sprite: {fileID: 21300000, guid: 040c16588db744c3b8426dfd6b0f45b0, type: 3}
+  - Name: bg
+    Sprite: {fileID: 21300000, guid: 0011f6d332db4c18b5f2475841570cc0, type: 3}
+  - Name: bg_1
+    Sprite: {fileID: 21300000, guid: 68ef4e756f2a4088b8a94d917bdbf478, type: 3}
+  - Name: bg_barloading
+    Sprite: {fileID: 21300000, guid: 11103a8206ce4aecabec7126feadfccd, type: 3}
+  - Name: bg_game
+    Sprite: {fileID: 21300000, guid: 52c828e8cb434868aa30572d9b77235f, type: 3}
+  - Name: btn_add
+    Sprite: {fileID: 21300000, guid: 83f26249dfe94f28af9673708b3afc98, type: 3}
+  - Name: btn_claim
+    Sprite: {fileID: 21300000, guid: 9a5c6465b3a447fa969bb53c2d37b9a9, type: 3}
+  - Name: btn_close
+    Sprite: {fileID: 21300000, guid: e81be3a522814868a7ee3a44c2b4f17e, type: 3}
+  - Name: btn_green
+    Sprite: {fileID: 21300000, guid: b29a1107e8b9494eb5d39be5b04e81fc, type: 3}
+  - Name: btn_restart
+    Sprite: {fileID: 21300000, guid: 15558a6236344dae982b1b1c81cf17b5, type: 3}
+  - Name: btn_small
+    Sprite: {fileID: 21300000, guid: 6c31ef5367b049c89aa2759eaa0e1fd8, type: 3}
+  - Name: btn_small2
+    Sprite: {fileID: 21300000, guid: a8dfb2888bb6482493f0a8ada1cf0c5f, type: 3}
+  - Name: btn_withdraw
+    Sprite: {fileID: 21300000, guid: 20877bfd1edf4f2cad45f765db66028b, type: 3}
+  - Name: btn_yes
+    Sprite: {fileID: 21300000, guid: cf6adbec49a442de9fa0a0687d679137, type: 3}
+  - Name: cash_icon
+    Sprite: {fileID: 21300000, guid: 8d057300e7a444b2a28c786b9689ab06, type: 3}
+  - Name: cash_pile
+    Sprite: {fileID: 21300000, guid: 17c42b01e43047deb2f5a6b7c5b72f9d, type: 3}
+  - Name: check_mark
+    Sprite: {fileID: 21300000, guid: 5f82852cc8bc46339f73303a3ff1da77, type: 3}
+  - Name: checkbox
+    Sprite: {fileID: 21300000, guid: 261025fca83e41f4aa7fa5f022bc5a6f, type: 3}
+  - Name: cup_01
+    Sprite: {fileID: 21300000, guid: 3a0f215d61c348679cdf9f9fd149e4ca, type: 3}
+  - Name: cup_01_s
+    Sprite: {fileID: 21300000, guid: c4e6c4b6b38a4fe5a7ba083046b5c404, type: 3}
+  - Name: cup_01_uc
+    Sprite: {fileID: 21300000, guid: 8fab1e188c034dd1b459a472a895cb5a, type: 3}
+  - Name: cup_02
+    Sprite: {fileID: 21300000, guid: 5c3ba352c4014245b8f4c53b6d381e08, type: 3}
+  - Name: cup_02_s
+    Sprite: {fileID: 21300000, guid: 13842040ca50440990cb417ddd445b94, type: 3}
+  - Name: cup_02_uc
+    Sprite: {fileID: 21300000, guid: 156d2d8ba1d842c995da7d1b5827065f, type: 3}
+  - Name: cup_03
+    Sprite: {fileID: 21300000, guid: 52056365816b4ccebe0c25e1548edba4, type: 3}
+  - Name: cup_03_s
+    Sprite: {fileID: 21300000, guid: 1e0ab869817a471bb19cd5d679345bbe, type: 3}
+  - Name: cup_03_uc
+    Sprite: {fileID: 21300000, guid: b5b9fded255447d0b03999b8614bdd98, type: 3}
+  - Name: cup_04
+    Sprite: {fileID: 21300000, guid: 299e3304d6cd440b98516f5d7d6e4b98, type: 3}
+  - Name: cup_04_s
+    Sprite: {fileID: 21300000, guid: c10fbbd9a0514b579df586fe3f60a374, type: 3}
+  - Name: cup_04_uc
+    Sprite: {fileID: 21300000, guid: 2719673a64244d1ea2e002372acefd29, type: 3}
+  - Name: cup_05
+    Sprite: {fileID: 21300000, guid: 5dc35383d921403abd2217af034c8e2c, type: 3}
+  - Name: cup_05_s
+    Sprite: {fileID: 21300000, guid: cba533d58b014ea1b4adf3c4883f50dc, type: 3}
+  - Name: cup_05_uc
+    Sprite: {fileID: 21300000, guid: a70e390d2ca3467e852ba73715e69c82, type: 3}
+  - Name: cup_06
+    Sprite: {fileID: 21300000, guid: 07d876934d274ccd8346a0caac281f72, type: 3}
+  - Name: cup_06_s
+    Sprite: {fileID: 21300000, guid: d70f8a1ad4664f848acd97bf094f8b7b, type: 3}
+  - Name: cup_06_uc
+    Sprite: {fileID: 21300000, guid: c3d75cad1d1c49f78db765bed7ff22bc, type: 3}
+  - Name: cup_07
+    Sprite: {fileID: 21300000, guid: 02ffc59fd72c40579062b765132d0f6f, type: 3}
+  - Name: cup_07_s
+    Sprite: {fileID: 21300000, guid: fb77ddb89e8e4ec5be6a2d40662771c7, type: 3}
+  - Name: cup_07_uc
+    Sprite: {fileID: 21300000, guid: 468d06953d1d45759300ac51d7829d89, type: 3}
+  - Name: cup_08
+    Sprite: {fileID: 21300000, guid: 6296c587126442ccb7ff0b07d7f3b0de, type: 3}
+  - Name: cup_08_s
+    Sprite: {fileID: 21300000, guid: 88addb2f6b3045ae9eee1afd713b3882, type: 3}
+  - Name: cup_08_uc
+    Sprite: {fileID: 21300000, guid: fd1cf5b04bd74e018e49b829653849d8, type: 3}
+  - Name: cup_09
+    Sprite: {fileID: 21300000, guid: ee3ab823a11543a1aa7450826b62520a, type: 3}
+  - Name: cup_09_s
+    Sprite: {fileID: 21300000, guid: 2695bf8f4d4441b58049598b3f2a0558, type: 3}
+  - Name: cup_09_uc
+    Sprite: {fileID: 21300000, guid: 7aa7e55350cb49cd84b3d080ff64910d, type: 3}
+  - Name: cup_10
+    Sprite: {fileID: 21300000, guid: e8817c1b1e7a49c5bcb4591dc61b65b4, type: 3}
+  - Name: cup_10_s
+    Sprite: {fileID: 21300000, guid: 2123a04eded047a7879da6d14907a671, type: 3}
+  - Name: cup_10_uc
+    Sprite: {fileID: 21300000, guid: 7f78540897c345e498684403f8c8f3cf, type: 3}
+  - Name: cup_11
+    Sprite: {fileID: 21300000, guid: 478df973bc154136a103da087f18f37d, type: 3}
+  - Name: cup_11_s
+    Sprite: {fileID: 21300000, guid: 1e81c91b2704437d91432cae8b95351f, type: 3}
+  - Name: cup_11_uc
+    Sprite: {fileID: 21300000, guid: d8dfd85c520643a484d0f28a74ecb0a0, type: 3}
+  - Name: cup_12
+    Sprite: {fileID: 21300000, guid: 8015a626b9c34bf3bbeb2bb08a169ebc, type: 3}
+  - Name: cup_12_s
+    Sprite: {fileID: 21300000, guid: 8530cd935c114589a8a29351edcfed97, type: 3}
+  - Name: cup_12_uc
+    Sprite: {fileID: 21300000, guid: e5fed65dcd9a432fbbedf51260f453d7, type: 3}
+  - Name: cup_13
+    Sprite: {fileID: 21300000, guid: c007af6fadca45d8b10041c8a5b86bf0, type: 3}
+  - Name: cup_13_s
+    Sprite: {fileID: 21300000, guid: b9ac1267a75041b79d8c927b23448cfe, type: 3}
+  - Name: cup_13_uc
+    Sprite: {fileID: 21300000, guid: bfcae00dbc1f46beb4418a718708767b, type: 3}
+  - Name: cup_14
+    Sprite: {fileID: 21300000, guid: 3ed170914e6d412693a02da74d6dcb1f, type: 3}
+  - Name: cup_14_s
+    Sprite: {fileID: 21300000, guid: 0b858dcffb504353b4ddf412cf111d08, type: 3}
+  - Name: cup_14_uc
+    Sprite: {fileID: 21300000, guid: 4a939a0b87cc484e9d8604325edd6579, type: 3}
+  - Name: cup_15
+    Sprite: {fileID: 21300000, guid: 12caa3e5573a4d4f8ce85be350a798fb, type: 3}
+  - Name: cup_15_s
+    Sprite: {fileID: 21300000, guid: f0c3347a041249cf900c56fd1777f6d4, type: 3}
+  - Name: cup_15_uc
+    Sprite: {fileID: 21300000, guid: ed9ab6f4e70c474ebf74116fb27ca842, type: 3}
+  - Name: cup_16
+    Sprite: {fileID: 21300000, guid: 3d5478830f944b269e1394a63f92aa5b, type: 3}
+  - Name: cup_16_s
+    Sprite: {fileID: 21300000, guid: e86f9f0f4c724c34b789b7928399ab3e, type: 3}
+  - Name: cup_16_uc
+    Sprite: {fileID: 21300000, guid: af7c81b170e84647b1d460bd3686cc22, type: 3}
+  - Name: cup_shadow
+    Sprite: {fileID: 21300000, guid: 1d6bfcc6f03b4480bb5bd3c78c32b739, type: 3}
+  - Name: deadline
+    Sprite: {fileID: 21300000, guid: 90e3599bd1db4696bb7d96374b1ea2d1, type: 3}
+  - Name: explosion_range
+    Sprite: {fileID: 21300000, guid: f9d307bb0ffd4b8e9e839412664fe782, type: 3}
+  - Name: finish
+    Sprite: {fileID: 21300000, guid: 7191ff4a45dc44c5b217b7fac8d993c6, type: 3}
+  - Name: frm_Props
+    Sprite: {fileID: 21300000, guid: 82fd393d4406439daf908036eaf03a9b, type: 3}
+  - Name: frm_juicerecord
+    Sprite: {fileID: 21300000, guid: 9da49d1e615f4f5483903376d00ad2dd, type: 3}
+  - Name: frm_levelup
+    Sprite: {fileID: 21300000, guid: aa286ed4305d4a308da737cc9b4dadd6, type: 3}
+  - Name: frm_link
+    Sprite: {fileID: 21300000, guid: e2b51d76526341caa37fa46d146d5c09, type: 3}
+  - Name: frm_lv_mt
+    Sprite: {fileID: 21300000, guid: 2489950fdbc44fbf87dafb9c74a749e7, type: 3}
+  - Name: frm_lv_nm
+    Sprite: {fileID: 21300000, guid: 17673d1ab44043279815549402aa8e00, type: 3}
+  - Name: frm_money
+    Sprite: {fileID: 21300000, guid: d8a1da513f1045a5b33f47f6b3320ddc, type: 3}
+  - Name: frm_moneytips
+    Sprite: {fileID: 21300000, guid: 0687ce5311e54f2ab0a28b6fe1986112, type: 3}
+  - Name: frm_next
+    Sprite: {fileID: 21300000, guid: 0379d6dba5b9400ead96e3f5990ebcce, type: 3}
+  - Name: frm_prop
+    Sprite: {fileID: 21300000, guid: fa7d52c98d734eb7be56700820365119, type: 3}
+  - Name: frm_prop_3
+    Sprite: {fileID: 21300000, guid: 367842c9399f421b8148f520441e7196, type: 3}
+  - Name: frm_re
+    Sprite: {fileID: 21300000, guid: 3a86fb4fd3b74277b6e500a678f0ebf4, type: 3}
+  - Name: frm_reddot
+    Sprite: {fileID: 21300000, guid: 1a1134ad6ccc45e18e7e000e6ede8acc, type: 3}
+  - Name: frm_reward
+    Sprite: {fileID: 21300000, guid: 9ed88c8f8afc4d8cbb0bebfab6ff892d, type: 3}
+  - Name: frm_tips
+    Sprite: {fileID: 21300000, guid: cdd9db69ce614545b066bfd1c7963812, type: 3}
+  - Name: frm_tipsbg
+    Sprite: {fileID: 21300000, guid: 0006085ced554442941e598e9b7d1e51, type: 3}
+  - Name: frm_title
+    Sprite: {fileID: 21300000, guid: f5420dc8d77345d2ad752a683172088d, type: 3}
+  - Name: ic_Props_01
+    Sprite: {fileID: 21300000, guid: bb3e9e697fde4b729b01b3d79bc27c2a, type: 3}
+  - Name: ic_Props_02
+    Sprite: {fileID: 21300000, guid: a4a5745be2d94d94833f435e0749f501, type: 3}
+  - Name: ic_Props_03
+    Sprite: {fileID: 21300000, guid: e2d4bf2ba2154874833ef70298119f39, type: 3}
+  - Name: ic_ad
+    Sprite: {fileID: 21300000, guid: 98d2614c543143f7a083343fdf10af91, type: 3}
+  - Name: ic_coconut
+    Sprite: {fileID: 21300000, guid: 740cbb81fe5e407b8b61f8585ac1d59e, type: 3}
+  - Name: ic_music
+    Sprite: {fileID: 21300000, guid: 7e4ab16084fd47e6bddaed2d47686e8d, type: 3}
+  - Name: ic_nowifi
+    Sprite: {fileID: 21300000, guid: 33157029b1b54a82bc310fcf822653ac, type: 3}
+  - Name: ic_policy
+    Sprite: {fileID: 21300000, guid: 9f04cbe4e218414388c6fddfc56feec3, type: 3}
+  - Name: ic_setting
+    Sprite: {fileID: 21300000, guid: 49b6c3d4d0f945ce951b5ecf2c8e926f, type: 3}
+  - Name: ic_shock
+    Sprite: {fileID: 21300000, guid: 1e8ca82106834edcafec9d45b5639b44, type: 3}
+  - Name: ic_sound
+    Sprite: {fileID: 21300000, guid: c217e7bd928549d1a649cc368b42364a, type: 3}
+  - Name: ic_term
+    Sprite: {fileID: 21300000, guid: 7089a3fd501d4f73b24502645f9af0fb, type: 3}
+  - Name: icon
+    Sprite: {fileID: 21300000, guid: 5a6ac082debf49e3863bd05bdf0c3f24, type: 3}
+  - Name: jiantou
+    Sprite: {fileID: 21300000, guid: 002333c3fb804f8b907e5b0b2fcafd50, type: 3}
+  - Name: light
+    Sprite: {fileID: 21300000, guid: f48b9aa03c9144ce844a01373fd14fd3, type: 3}
+  - Name: light_1
+    Sprite: {fileID: 21300000, guid: a8705efcd08f461e9d950dd387fe0f6c, type: 3}
+  - Name: line
+    Sprite: {fileID: 21300000, guid: d8b7902d76aa416f9cd70ceb68a440cc, type: 3}
+  - Name: line_red
+    Sprite: {fileID: 21300000, guid: 0a8b66aaa6e840cc932cb63bb35c558e, type: 3}
+  - Name: logo
+    Sprite: {fileID: 21300000, guid: 1ff186457b9b4570ba78466626c85f2c, type: 3}
+  - Name: loser
+    Sprite: {fileID: 21300000, guid: 7845691131ea44c29d7646e443e8cd20, type: 3}
+  - Name: lvbg
+    Sprite: {fileID: 21300000, guid: 89f6b75fd0ef4f769ce250744af61fff, type: 3}
+  - Name: money
+    Sprite: {fileID: 21300000, guid: 0a307afecda14216a25d28052ff32a20, type: 3}
+  - Name: moneybg
+    Sprite: {fileID: 21300000, guid: 4221d06f0c784aa8a4b58da7cf499168, type: 3}
+  - Name: separator_line
+    Sprite: {fileID: 21300000, guid: c4dbbf023ca44399bfd2225318da819e, type: 3}
+  - Name: title_tips
+    Sprite: {fileID: 21300000, guid: 4b9a05b3ed94498abdec55f320468565, type: 3}
+  - Name: underline
+    Sprite: {fileID: 21300000, guid: d0ca01bf6f7e4b4a8491bbf4845f9105, type: 3}
+  _cupNames:
+  - cup_01
+  - cup_02
+  - cup_03
+  - cup_04
+  - cup_05
+  - cup_06
+  - cup_07
+  - cup_08
+  - cup_09
+  - cup_10
+  - cup_11
+  - cup_12
+  - cup_13
+  - cup_14
+  - cup_15
+  - cup_16
