@@ -1336,6 +1336,10 @@ PrefabInstance:
       propertyPath: m_SizeDelta.x
       value: 0
       objectReference: {fileID: 0}
+    - target: {fileID: 3966433878056313812, guid: caa03165b59e849ccae6db08b9c32daf, type: 3}
+      propertyPath: m_AnchoredPosition.x
+      value: -257.39676
+      objectReference: {fileID: 0}
     - target: {fileID: 4150338054699474018, guid: caa03165b59e849ccae6db08b9c32daf, type: 3}
       propertyPath: m_AnchorMax.y
       value: 0

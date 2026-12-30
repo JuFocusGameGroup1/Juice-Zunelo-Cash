@@ -105,6 +105,14 @@ namespace JuiceZuneloCash.Runtime.Board
         [HideInInspector]
         public TierEllipseScale[] TierEllipseScales = CreateDefaultTierScales();
 
+        [Header("Collision Offset (碰撞椭圆相对贴图位置偏移)")]
+        [Range(-30f, 80f)]
+        [Tooltip("碰撞椭圆中心相对贴图锚点向上抬升的设计像素，默认 14 使椭圆从贴图底部上移到杯身内更贴合外边缘；0=贴在足印中心，负值下移；与 Scene 预览一致（仅椭圆模式生效）。")]
+        public float CollisionLiftPixels = 14f;
+        [Range(-40f, 40f)]
+        [Tooltip("碰撞椭圆相对贴图的水平偏移（设计像素，正=右，负=左），默认 0，用于微调左右对齐贴图外边缘（仅椭圆模式生效）。")]
+        public float CollisionOffsetXPixels = 0f;
+
         [Header("Capsule Physics (与 Cup.prefab 胶囊一致的物理碰撞)")]
         [Min(0.05f)]
         [Tooltip("胶囊碰撞缩放：1.0 = 与 Cup.prefab 胶囊完全一致（按档位贴图比例 FitCapsuleToSprite 后的尺寸），>1 放大、<1 缩小；同时缩放中心偏移与半径/半长。仅在开启 UseCapsuleCollision（胶囊碰撞模式）时生效。")]

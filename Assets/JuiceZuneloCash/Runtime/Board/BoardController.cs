@@ -887,22 +887,31 @@ namespace JuiceZuneloCash.Runtime.Board
             }
         }
 
+        private Vector2 CollisionOffsetUnity => _settings == null
+            ? Vector2.zero
+            : new Vector2(_settings.CollisionOffsetXPixels / BoardSettings.PixelsPerUnit, _settings.CollisionLiftPixels / BoardSettings.PixelsPerUnit);
+
         private Vector2 GetViewRootUnity(in GlassBody b)
         {
             if (_sim != null && _sim.CollisionMode == GlassCollisionMode.Capsule)
             {
                 return ToVec(_mapping.ToUnity(b.Position));
             }
-            return ToVec(_mapping.ToUnity(b.FootCenter));
+            Vector2 off = CollisionOffsetUnity;
+            GlassVec2 fcU = _mapping.ToUnity(b.FootCenter);
+            // View root moves opposite to the collision ellipse: ellipse lifts by off.y relative to the sprite root.
+            return new Vector2(fcU.X - off.x, fcU.Y - off.y);
         }
 
         private GlassVec2 PhysicsBodyPositionForViewRoot(Vector2 unityViewRoot, int tier)
         {
-            GlassVec2 phys = _mapping.ToPhysics(ToGv(unityViewRoot));
             if (_sim != null && _sim.CollisionMode == GlassCollisionMode.Capsule)
             {
-                return phys;
+                return _mapping.ToPhysics(ToGv(unityViewRoot));
             }
+            Vector2 off = CollisionOffsetUnity;
+            Vector2 fcUnity = new Vector2(unityViewRoot.x + off.x, unityViewRoot.y + off.y);
+            GlassVec2 phys = _mapping.ToPhysics(ToGv(fcUnity));
             GlassVec2 fs = GlassTierCatalog.Get(tier).FootShift;
             return new GlassVec2(phys.X - fs.X, phys.Y - fs.Y);
         }
@@ -984,11 +993,13 @@ namespace JuiceZuneloCash.Runtime.Board
             _stackTop = float.MinValue;
             if (_sim == null) return;
 
+            float liftPhys = _sim.CollisionMode == GlassCollisionMode.Capsule ? 0f : CollisionOffsetUnity.y * _mapping.PhysicsPerUnity;
             for (int i = 0; i < _sim.BodyCount; i++)
             {
                 GlassBody b = _sim.GetBodyAt(i);
                 if (b.Retired || b.IsBomb) continue;
-                float topY = _mapping.ToUnity(new GlassVec2(0f, _sim.GetTopEdgeY(in b))).Y;
+                float topPhys = _sim.CollisionMode == GlassCollisionMode.Capsule ? _sim.GetTopEdgeY(in b) : b.TopEdgeY - liftPhys;
+                float topY = _mapping.ToUnity(new GlassVec2(0f, topPhys)).Y;
                 if (topY > _stackTop) _stackTop = topY;
             }
 
@@ -1028,13 +1039,16 @@ namespace JuiceZuneloCash.Runtime.Board
                     }
 
                     float metricY;
-                    if (_settings.WholeItemPastLine)
+                    if (_sim.CollisionMode == GlassCollisionMode.Capsule)
                     {
-                        metricY = _mapping.ToUnity(new GlassVec2(0f, _sim.GetTopEdgeY(in body))).Y;
+                        float physY = _settings.WholeItemPastLine ? _sim.GetTopEdgeY(in body) : _sim.GetBottomEdgeY(in body);
+                        metricY = _mapping.ToUnity(new GlassVec2(0f, physY)).Y;
                     }
                     else
                     {
-                        metricY = _mapping.ToUnity(new GlassVec2(0f, _sim.GetBottomEdgeY(in body))).Y;
+                        float liftPhys = CollisionOffsetUnity.y * _mapping.PhysicsPerUnity;
+                        float refPhysY = _settings.WholeItemPastLine ? body.TopEdgeY - liftPhys : body.FootCenter.Y - liftPhys;
+                        metricY = _mapping.ToUnity(new GlassVec2(body.FootCenter.X, refPhysY)).Y;
                     }
 
                     GlassVec2 velU = _mapping.ToUnityDirection(body.Velocity);

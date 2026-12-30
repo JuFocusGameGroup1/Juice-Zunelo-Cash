@@ -135,8 +135,7 @@ namespace JuiceZuneloCash.EditorTools
                 + "保存到 Prefab：在 Inspector 顶部点 Overrides → Apply All（或进入 Board.prefab 的 Prefab Mode 编辑保存）。",
                 MessageType.Info);
             EditorGUILayout.HelpBox(
-                "场景按档位预览：选中 Board 后 Scene 视图发射点上方 1.2 处显示当前选中档贴图与青色碰撞椭圆/品红融合参考椭圆，直接拖右端手柄改宽、上端手柄改高（写回该档 W/H 倍率）。"
-                + "全局 Ellipse Scale 仍用 Inspector 里的滑条调整。",
+                "场景按档位预览：选中 Board 后 Scene 视图发射点上方 1.2 处显示当前选中档贴图与青色碰撞椭圆/品红融合参考椭圆。黄色中心点拖动调碰撞椭圆相对杯图的上移/左右偏移（Collision Lift/Offset），右端与上端手柄改该档宽高倍率。",
                 MessageType.None);
             EditorGUILayout.EndVertical();
 
@@ -209,10 +208,14 @@ namespace JuiceZuneloCash.EditorTools
                     }
                 }
             }
+            SerializedProperty liftPropUi = serializedObject.FindProperty("_settings.CollisionLiftPixels");
+            SerializedProperty offXPropUi = serializedObject.FindProperty("_settings.CollisionOffsetXPixels");
+            if (liftPropUi != null) liftPropUi.floatValue = EditorGUILayout.Slider("碰撞上移 (px)", liftPropUi.floatValue, -30f, 80f);
+            if (offXPropUi != null) offXPropUi.floatValue = EditorGUILayout.Slider("碰撞水平偏移 (px)", offXPropUi.floatValue, -40f, 40f);
             if (EditorGUI.EndChangeCheck()) SceneView.RepaintAll();
             serializedObject.ApplyModifiedProperties();
             EditorGUILayout.HelpBox(
-                "无需进入 Play：在 Scene 视图选中 Board，拖动椭圆右端/上端手柄调整该档碰撞椭圆的宽/高。取消选中自动隐藏预览。",
+                "无需进入 Play：在 Scene 视图选中 Board，黄色中心点上下/左右拖动调碰撞椭圆相对杯图的位置；右/上两端圆点调宽高大小。取消选中自动隐藏预览。",
                 MessageType.Info);
 
             EditorGUILayout.Space(4f);
@@ -641,28 +644,33 @@ namespace JuiceZuneloCash.EditorTools
             float ux = (scaledFp.HalfLength + scaledFp.Radius) * 0.5f * k;
             float uy = scaledFp.Radius * 0.5f * k;
 
-            Vector3 c = _previewGo != null ? _previewGo.transform.position : p;
+            Vector3 spriteRootP = _previewGo != null ? _previewGo.transform.position : p;
+            SerializedProperty liftPxProp = serializedObject.FindProperty("_settings.CollisionLiftPixels");
+            SerializedProperty offXProp = serializedObject.FindProperty("_settings.CollisionOffsetXPixels");
+            float liftPx = liftPxProp != null ? liftPxProp.floatValue : 14f;
+            float offXPx = offXProp != null ? offXProp.floatValue : 0f;
+            Vector3 cEllipse = spriteRootP + new Vector3(offXPx / BoardSettings.PixelsPerUnit, liftPx / BoardSettings.PixelsPerUnit, 0f);
 
-            DrawEllipseLoopHandles(c, ux, uy, new Color(0.1f, 0.95f, 1f, 1f));
+            DrawEllipseLoopHandles(cEllipse, ux, uy, new Color(0.1f, 0.95f, 1f, 1f));
             float fuseHalfK = GlassTuning.Fusion.FuseGap * 0.5f * k;
-            DrawEllipseLoopHandles(c, ux + fuseHalfK, uy + fuseHalfK, new Color(1f, 0.3f, 0.8f, 0.85f));
+            DrawEllipseLoopHandles(cEllipse, ux + fuseHalfK, uy + fuseHalfK, new Color(1f, 0.3f, 0.8f, 0.85f));
 
             const float arm = 0.06f;
             Handles.color = new Color(0.2f, 0.85f, 1f, 1f);
-            Handles.DrawLine(new Vector3(c.x - arm, c.y, c.z), new Vector3(c.x + arm, c.y, c.z));
-            Handles.DrawLine(new Vector3(c.x, c.y - arm, c.z), new Vector3(c.x, c.y + arm, c.z));
+            Handles.DrawLine(new Vector3(cEllipse.x - arm, cEllipse.y, cEllipse.z), new Vector3(cEllipse.x + arm, cEllipse.y, cEllipse.z));
+            Handles.DrawLine(new Vector3(cEllipse.x, cEllipse.y - arm, cEllipse.z), new Vector3(cEllipse.x, cEllipse.y + arm, cEllipse.z));
 
             Handles.Label(
-                new Vector3(c.x - ux, c.y + Mathf.Max(uy, 0.3f) + 0.2f, c.z),
-                string.Format("Edit T{0}: W={1:0.00} H={2:0.00} (青色=碰撞, 品红=融合参考)", _editTier, tierW, tierH));
+                new Vector3(cEllipse.x - ux, cEllipse.y + Mathf.Max(uy, 0.3f) + 0.2f, cEllipse.z),
+                string.Format("Edit T{0} W:{1:0.00} H:{2:0.00} Lift:{3:0}px", _editTier, tierW, tierH, liftPx));
 
-            Vector3 rightPos = c + new Vector3(ux, 0f, 0f);
+            Vector3 rightPos = cEllipse + new Vector3(ux, 0f, 0f);
             EditorGUI.BeginChangeCheck();
             Vector3 movedRight = Handles.FreeMoveHandle(
                 rightPos, HandleUtility.GetHandleSize(rightPos) * 0.13f, Vector3.zero, Handles.CircleHandleCap);
             if (EditorGUI.EndChangeCheck())
             {
-                float newUx = Mathf.Max(0.02f, Mathf.Abs(movedRight.x - c.x));
+                float newUx = Mathf.Max(0.02f, Mathf.Abs(movedRight.x - cEllipse.x));
                 float newW = Mathf.Clamp((newUx / Mathf.Max(1e-5f, baseHalfA0 * k)) / globalW, 0.2f, 2f);
                 wProp.floatValue = newW;
                 serializedObject.ApplyModifiedProperties();
@@ -670,15 +678,30 @@ namespace JuiceZuneloCash.EditorTools
                 SceneView.RepaintAll();
             }
 
-            Vector3 topPos = c + new Vector3(0f, uy, 0f);
+            Vector3 topPos = cEllipse + new Vector3(0f, uy, 0f);
             EditorGUI.BeginChangeCheck();
             Vector3 movedTop = Handles.FreeMoveHandle(
                 topPos, HandleUtility.GetHandleSize(topPos) * 0.13f, Vector3.zero, Handles.CircleHandleCap);
             if (EditorGUI.EndChangeCheck())
             {
-                float newUy = Mathf.Max(0.02f, Mathf.Abs(movedTop.y - c.y));
+                float newUy = Mathf.Max(0.02f, Mathf.Abs(movedTop.y - cEllipse.y));
                 float newH = Mathf.Clamp((newUy / Mathf.Max(1e-5f, baseHalfB0 * k)) / globalH, 0.2f, 2f);
                 hProp.floatValue = newH;
+                serializedObject.ApplyModifiedProperties();
+                EditorUtility.SetDirty(board);
+                SceneView.RepaintAll();
+            }
+
+            Handles.color = Color.yellow;
+            EditorGUI.BeginChangeCheck();
+            Vector3 movedCenter = Handles.FreeMoveHandle(
+                cEllipse, HandleUtility.GetHandleSize(cEllipse) * 0.16f, Vector3.zero, Handles.CircleHandleCap);
+            if (EditorGUI.EndChangeCheck())
+            {
+                float newLiftPx = Mathf.Clamp((movedCenter.y - p.y) * BoardSettings.PixelsPerUnit, -30f, 80f);
+                float newOffsetXPx = Mathf.Clamp((movedCenter.x - p.x) * BoardSettings.PixelsPerUnit, -40f, 40f);
+                if (liftPxProp != null) liftPxProp.floatValue = newLiftPx;
+                if (offXProp != null) offXProp.floatValue = newOffsetXPx;
                 serializedObject.ApplyModifiedProperties();
                 EditorUtility.SetDirty(board);
                 SceneView.RepaintAll();
