@@ -313,7 +313,7 @@ namespace JuiceZuneloCash.EditorTools
 
         // ---- Debug panel ----------------------------------------------------------------------
 
-        /// <summary>QA shortcuts: a DEBUG toggle on the HUD and a panel of nine buttons, wired by index.</summary>
+        /// <summary>QA shortcuts: a DEBUG toggle on the HUD, a +1 merge button and nine index-wired shortcut buttons.</summary>
         public static GameObject DebugPanel()
         {
             RectTransform root = UiBuilder.Fill("DebugPanel", null);
@@ -326,11 +326,18 @@ namespace JuiceZuneloCash.EditorTools
             UiBuilder.TapTarget(toggleImage);
             UiBuilder.TxtIn("Label", toggle, "DEBUG", 12f, TextAnchor.MiddleCenter, UiKit.Paper, FontStyle.Bold, 0f, 0f, 50f, 22f);
 
-            RectTransform panel = UiBuilder.Rect("Panel", root, 90f, 290f, 360f, 520f);
+            RectTransform panel = UiBuilder.Rect("Panel", root, 90f, 290f, 360f, 595f);
             Image background = panel.gameObject.AddComponent<Image>();
             background.color = new Color(0.1f, 0.1f, 0.14f, 0.96f);
             background.raycastTarget = true;
             UiBuilder.TxtIn("Title", panel, "Debug shortcuts", 20f, TextAnchor.MiddleCenter, UiKit.Paper, FontStyle.Bold, 0f, 12f, 360f, 30f);
+
+            RectTransform mergeOneHost = UiBuilder.Rect("MergeOneButton", panel, 24f, 50f, 312f, 46f);
+            Image mergeOneImage = mergeOneHost.gameObject.AddComponent<Image>();
+            mergeOneImage.color = new Color(0.2f, 0.48f, 0.34f, 1f);
+            mergeOneImage.raycastTarget = true;
+            UiBuilder.TapTarget(mergeOneImage);
+            UiBuilder.TxtIn("Label", mergeOneHost, "+1 merge", 16f, TextAnchor.MiddleCenter, UiKit.Paper, FontStyle.Bold, 8f, 0f, 296f, 46f);
 
             string[] labels =
             {
@@ -339,6 +346,7 @@ namespace JuiceZuneloCash.EditorTools
             };
 
             RectTransform buttons = UiBuilder.Group("Buttons", panel);
+            buttons.anchoredPosition = new Vector2(0f, -58f);
             for (int i = 0; i < labels.Length; i++)
             {
                 RectTransform host = UiBuilder.Rect("Button" + i, buttons, 24f, 52f + i * 54f, 312f, 46f);
@@ -429,7 +437,7 @@ namespace JuiceZuneloCash.EditorTools
             return popup.Root.gameObject;
         }
 
-        /// <summary>设置01: toggles, the two link rows and OK.</summary>
+        /// <summary>设置01: toggles, the two link rows and Restart.</summary>
         public static GameObject SettingsPopup(GameArt art)
         {
             var popup = Popup<SettingsPopup>("SettingsPopup", art, GameArt.FrameProp, 34.5f, 155f, 477f, 597f, DimSoft);
@@ -449,7 +457,7 @@ namespace JuiceZuneloCash.EditorTools
             LinkRow(frame, art, "Policy", "ic_policy", "Privacy Policy", 280.5f);
             LinkRow(frame, art, "Terms", "ic_term", "Terms of Use", 365f);
             Button ok = UiBuilder.ButtonBg("OK", frame, art.Get(GameArt.ButtonGreen), 86.5f, 465f, 302f, 80f);
-            UiBuilder.BtnLabel(ok, "OK", Cap(16f), 0f, 0f, 302f, 80f);
+            UiBuilder.BtnLabel(ok, "Restart", Cap(16f), 0f, 0f, 302f, 80f);
             popup.View.CollectReferences();
             return popup.Root.gameObject;
         }

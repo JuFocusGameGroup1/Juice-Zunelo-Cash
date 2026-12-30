@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using JuiceZuneloCash.Core.Board;
+using JuiceZuneloCash.Core.GlassSim;
 using JuiceZuneloCash.Core.Items;
 using JuiceZuneloCash.Core.Session;
 using JuiceZuneloCash.Runtime.Art;
@@ -14,7 +15,6 @@ namespace JuiceZuneloCash.Runtime.Board
     {
         Playing,
 
-        /// <summary>堆积越过失败线并稳定后判定失败, waiting for 复活 or 重新开始.</summary>
         Failed,
     }
 
@@ -26,17 +26,16 @@ namespace JuiceZuneloCash.Runtime.Board
     }
 
     /// <summary>
-    /// The table: pushes cups from the shooter spot like billiards on a gravity-free plane, and merges
-    /// same-tier contacts so the hit cup absorbs the incoming one and levels up in place. Setting
-    /// <see cref="BoardSettings.MergeOnlyAtCell"/> restricts merges to the Cell target wall.
-    /// Rules live in <see cref="GameSession"/>; laid out on bg_game (540×1080 design pixels).
+    /// The board driven by the GlassSimulation kernel. Cups are pure views (MergeElement) synced from
+    /// kernel bodies; merges come from GlassSimulation.Fused and are reported to GameSession in Update.
+    /// Launch direction is fixed straight up while the shooter slides left/right.
     /// </summary>
     public sealed class BoardController : MonoBehaviour
     {
         [SerializeField] private BoardSettings _settings = new BoardSettings();
 
         [Header("Cup Prefab")]
-        [Tooltip("桌上杯子的 Prefab（带 MergeElement 与 Rigidbody2D）。留空时退回纯代码 new GameObject。")]
+        [Tooltip("桌上杯子的 Prefab（视图组件 MergeElement；运行时禁用其刚体与碰撞体）。")]
         [SerializeField] private MergeElement _cupPrefab;
 
         public MergeElement CupPrefab
@@ -48,22 +47,32 @@ namespace JuiceZuneloCash.Runtime.Board
         [Header("VFX")]
         [SerializeField] private BoardVfxController _vfx;
 
+        [Header("Debug Gizmos")]
+        [SerializeField] private bool _debugDrawCupColliders = false;
+        [SerializeField] private bool _debugDrawContactEllipses = false;
+        [SerializeField] private bool _debugDrawFootprintMarkers = true;
+
         public BoardVfxController Vfx => _vfx;
 
+        public bool DebugDrawCupColliders { get => _debugDrawCupColliders; set => _debugDrawCupColliders = value; }
+        public bool DebugDrawContactEllipses { get => _debugDrawContactEllipses; set => _debugDrawContactEllipses = value; }
+        public bool DebugDrawFootprintMarkers { get => _debugDrawFootprintMarkers; set => _debugDrawFootprintMarkers = value; }
+
         [Header("Cell Target Wall")]
-        [Tooltip("仅勾选 Settings.MergeOnlyAtCell 时生效：在这面碰撞墙附近才触发同级 Merge。留空时自动找 Table/Cell，没有再找 Table/Ceiling。")]
-        [SerializeField] private BoxCollider2D _cellWall;
 
         private readonly List<MergeElement> _elements = new List<MergeElement>();
         private readonly List<BombBehaviour> _bombs = new List<BombBehaviour>();
-        private readonly Queue<(MergeElement A, MergeElement B)> _mergeQueue = new Queue<(MergeElement, MergeElement)>();
-        private readonly Collider2D[] _overlapBuffer = new Collider2D[16];
+        private readonly Dictionary<int, MergeElement> _viewsByHandle = new Dictionary<int, MergeElement>();
+        private readonly Dictionary<int, BombBehaviour> _bombByHandle = new Dictionary<int, BombBehaviour>();
+        private readonly Queue<GlassFusionEvent> _fusionEventQueue = new Queue<GlassFusionEvent>(128);
+        private readonly List<int> _tempHandles = new List<int>(128);
+
+        private GlassSimulation _sim;
+        private GlassBoardMapping _mapping;
 
         private GameSession _session;
         private Camera _camera;
         private GameArt _art;
-        private PhysicsMaterial2D _physicsMaterial;
-        private PhysicsMaterial2D _wallMaterial;
         private Transform _root;
         private SpriteRenderer _floorLine;
         private SpriteRenderer _failLine;
@@ -72,6 +81,16 @@ namespace JuiceZuneloCash.Runtime.Board
         private SpriteRenderer _shooterShadow;
         private SpriteRenderer _targetingDimmer;
         private SpriteRenderer _explosion;
+        private float _explosionStartedAt;
+        private Vector2 _explosionTargetRadii;
+        private SpriteRenderer _blastGlow;
+        private float _blastGlowUntil;
+        private float _blastGlowStart;
+        private float _blastGlowRadius;
+        private BoardVfxEffect _shooterFuseGlow;
+        private float _shakeUntil;
+        private float _shakeDuration;
+        private Vector3 _shakeAppliedOffset;
         private SpriteRenderer _backgroundRenderer;
         private const float TargetingDimmerAlpha = 0.78f;
         private SpriteRenderer _cover;
@@ -82,26 +101,35 @@ namespace JuiceZuneloCash.Runtime.Board
         private ItemType? _targetingItem;
         private bool _bombArmed;
         private bool _aiming;
-        private Vector2 _aimDirection = Vector2.up;
+        private float _shooterWorldX = -1f;
         private float _launchCooldownUntil;
         private float _lastPushAt = -100f;
         private float _aboveTimer;
         private float _stableTimer;
         private float _alertTimer;
         private FailWarningState _warningState = FailWarningState.Normal;
-        private float _mergeScanTimer;
-        private float _mergeCooldownUntil;
         private float _stackTop = float.MinValue;
         private float _explosionUntil;
 
         public BoardSettings Settings => _settings;
 
-        /// <summary>Initial launch speed in world units/s, editable in Inspector under BoardController → Settings → Launch.</summary>
-        public float LaunchSpeed
+        public GlassSimulation Simulation => _sim;
+
+        public GlassBoardMapping Mapping
         {
-            get { return _settings.LaunchSpeed; }
-            set { _settings.LaunchSpeed = Mathf.Max(0f, value); }
+            get
+            {
+                EnsureSimulation();
+                return _mapping;
+            }
         }
+
+        // Legacy LaunchSpeed 属性已随 BoardSettings 废弃字段一并停用（GlassSimulation 使用 GlassTuning.Launch 初速度）。
+        // public float LaunchSpeed
+        // {
+        //     get { return _settings.LaunchSpeed; }
+        //     set { _settings.LaunchSpeed = Mathf.Max(0f, value); }
+        // }
 
         public BoardState State => _state;
 
@@ -109,7 +137,6 @@ namespace JuiceZuneloCash.Runtime.Board
 
         public bool IsAiming => _aiming;
 
-        /// <summary>Item waiting for the player to tap a cup (锤子 / 升级道具).</summary>
         public ItemType? TargetingItem => _targetingItem;
 
         public bool IsBombArmed => _bombArmed;
@@ -118,8 +145,6 @@ namespace JuiceZuneloCash.Runtime.Board
 
         public FailWarningState WarningState => _warningState;
 
-        public PhysicsMaterial2D WallPhysicsMaterial => _wallMaterial;
-
         public int AliveBombCount
         {
             get
@@ -127,65 +152,52 @@ namespace JuiceZuneloCash.Runtime.Board
                 int count = 0;
                 for (int i = 0; i < _bombs.Count; i++)
                 {
-                    if (_bombs[i] != null)
-                    {
-                        count++;
-                    }
+                    if (_bombs[i] != null) count++;
                 }
-
                 return count;
             }
         }
 
-        /// <summary>Top of the stack in world units, float.MinValue when the table is empty.</summary>
         public float StackTop => _stackTop;
 
         public float FailLineWorldY => BoardSettings.ToWorldY(_settings.FailLineY);
 
-        /// <summary>底部虚线节点 FloorLine 的世界 Y 坐标（失败检测与预警闪烁都以该节点实际位置为准）。</summary>
         public float FloorWorldY => _floorLine != null ? _floorLine.transform.position.y : BoardSettings.ToWorldY(_settings.TrayBottom);
 
-        public Vector2 ShooterPosition => BoardSettings.ToWorld(_settings.ShooterX, _settings.ShooterY);
+        public Vector2 ShooterPosition => new Vector2(ShooterWorldX, BoardSettings.ToWorldY(_settings.ShooterY));
 
-        /// <summary>Tier waiting on the sand, 0 when a bomb is armed or nothing is dispensed.</summary>
+        public float ShooterWorldX => _shooterWorldX >= 0f ? _shooterWorldX : BoardSettings.ToWorldX(_settings.ShooterX);
+
         public int ShooterTier => _bombArmed || _session == null ? 0 : _session.Dispenser.CurrentTier;
 
         public bool IsBombOnShooter => _bombArmed;
-
-        public PhysicsMaterial2D PhysicsMaterial => _physicsMaterial;
 
         public int AliveCount
         {
             get
             {
+                if (_sim == null) return 0;
                 int count = 0;
-                for (int i = 0; i < _elements.Count; i++)
+                for (int i = 0; i < _sim.BodyCount; i++)
                 {
-                    if (_elements[i] != null && _elements[i].IsAlive)
-                    {
-                        count++;
-                    }
+                    GlassBody b = _sim.GetBodyAt(i);
+                    if (!b.Retired) count++;
                 }
-
                 return count;
             }
         }
 
-        /// <summary>场上有 Tier 10 及以上 switches the dispenser to the second probability set.</summary>
         public bool HasHighTier
         {
             get
             {
+                if (_sim == null) return false;
                 int threshold = _session != null ? _session.Config.Dispenser.HighTierThreshold : int.MaxValue;
-                for (int i = 0; i < _elements.Count; i++)
+                for (int i = 0; i < _sim.BodyCount; i++)
                 {
-                    MergeElement element = _elements[i];
-                    if (element != null && element.IsAlive && element.Tier >= threshold)
-                    {
-                        return true;
-                    }
+                    GlassBody b = _sim.GetBodyAt(i);
+                    if (!b.Retired && !b.IsBomb && b.Tier >= threshold) return true;
                 }
-
                 return false;
             }
         }
@@ -194,13 +206,15 @@ namespace JuiceZuneloCash.Runtime.Board
 
         public event Action<MergeReport> Merged;
 
+        /// <summary>最近一次合成的世界坐标位置，供 UI 飞钱动效定位起点。</summary>
+        public Vector2 LastMergeUnityPosition { get; private set; }
+
         public event Action<bool> WarningChanged;
 
         public event Action<int> Launched;
 
         public event Action<int> ElementDestroyed;
 
-        /// <summary>Tap on a cup while an item is being targeted.</summary>
         public event Action<MergeElement, ItemType> ElementSelected;
 
         public event Action<ItemType?> TargetingChanged;
@@ -220,6 +234,7 @@ namespace JuiceZuneloCash.Runtime.Board
             if (_session != null)
             {
                 _session.Dispenser.Changed -= RefreshShooterVisuals;
+                _session.Dispenser.Changed -= OnDispenserChanged;
             }
 
             _session = session;
@@ -228,39 +243,205 @@ namespace JuiceZuneloCash.Runtime.Board
             _session.Dispenser.Changed += RefreshShooterVisuals;
             _session.Dispenser.Changed += OnDispenserChanged;
 
-            if (_physicsMaterial == null)
-            {
-                _physicsMaterial = new PhysicsMaterial2D("ElementMaterial");
-            }
-
-            _physicsMaterial.bounciness = _settings.ElementBounciness;
-            _physicsMaterial.friction = _settings.ElementFriction;
-
-            if (_wallMaterial == null)
-            {
-                _wallMaterial = new PhysicsMaterial2D("WallMaterial");
-            }
-
-            _wallMaterial.bounciness = _settings.ElementBounciness;
-            _wallMaterial.friction = _settings.WallFriction;
-
-            Physics2D.velocityIterations = 10;
-            Physics2D.positionIterations = 10;
+            EnsureSimulation();
 
             EnsureCupLayerManager();
             Build();
-            ApplyWallMaterials();
-
-            Physics2D.gravity = new Vector2(0f, _settings.Gravity);
             ClearBoard();
+        }
+
+        private static readonly GlassVec2[] DefaultPhysicsCorners =
+        {
+            new GlassVec2(-6.24f, 8.50f),
+            new GlassVec2(6.36f, 8.42f),
+            new GlassVec2(9.22f, -10.57f),
+            new GlassVec2(-9.08f, -10.52f)
+        };
+
+        private float _mappingTrayTop = float.MinValue;
+        private float _mappingBottomWall = float.MinValue;
+        private float _mappingCenterX = float.MinValue;
+        private float _appliedCapsuleScale = -1f;
+        private float _appliedCapsuleFuseGapUnity = -1f;
+        private float _appliedCapsuleK = -1f;
+
+        private void EnsureSimulation()
+        {
+            if (_sim == null)
+            {
+                _sim = new GlassSimulation { MaxTierVanishes = true };
+                SubscribeSim();
+            }
+            SyncImpactSettings();
+            // Mapping is ALWAYS built from the baseline table so custom corners never change k or offset.
+            // Rebuild only when baseline inputs change (zero allocation per frame in steady state).
+            float topY = BoardSettings.ToWorldY(_settings.TrayTop);
+            float bottomY = BoardSettings.ToWorldY(_settings.BottomWallY);
+            float centerX = BoardSettings.ToWorldX((_settings.TrayLeft + _settings.TrayRight) * 0.5f);
+            if (_mapping == null || _mappingTrayTop != topY || _mappingBottomWall != bottomY || _mappingCenterX != centerX)
+            {
+                _mapping = GlassBoardMapping.FromTable(TableGeometry.CreateDefault(), topY, bottomY, centerX);
+                _mappingTrayTop = topY;
+                _mappingBottomWall = bottomY;
+                _mappingCenterX = centerX;
+                _appliedCapsuleK = -1f;
+            }
+            SyncCollisionModeSettings();
+        }
+
+        private void SyncImpactSettings()
+        {
+            if (_sim == null || _settings == null) return;
+            _sim.LandingSpeedCap = Mathf.Max(0f, _settings.LandingSpeedCap);
+            _sim.LandingBounce = Mathf.Clamp01(_settings.LandingBounce);
+            _sim.LandingGrip = Mathf.Max(0f, _settings.LandingGrip);
+            _sim.RicochetKeepHeadOn = Mathf.Clamp01(_settings.RicochetKeepHeadOn);
+            _sim.RicochetKeepGlancing = Mathf.Clamp01(_settings.RicochetKeepGlancing);
+            _sim.MaxRicochets = Mathf.Max(0, _settings.MaxSideRailRicochets);
+            _sim.WallGrip = Mathf.Max(0f, _settings.WallGrip);
+            _sim.FlightDecayBase = Mathf.Max(0f, _settings.FlightDecayBase);
+            _sim.SlideDecayBase = Mathf.Max(0f, _settings.SlideDecayBase);
+        }
+
+        private void SyncCollisionModeSettings()
+        {
+            if (_sim == null || _settings == null || _mapping == null) return;
+            bool capsule = _settings.UseCapsuleCollision;
+            bool modeChanged = _sim.CollisionMode != (capsule ? GlassCollisionMode.Capsule : GlassCollisionMode.PairFootprint);
+            float k = _mapping.UnityPerPhysics;
+
+            if (!capsule)
+            {
+                _sim.CollisionMode = GlassCollisionMode.PairFootprint;
+                _sim.FuseGapOverride = -1f;
+            }
+            else
+            {
+                _sim.CollisionMode = GlassCollisionMode.Capsule;
+                _sim.FuseGapOverride = Mathf.Max(0f, _settings.CapsuleFuseGap) * _mapping.PhysicsPerUnity;
+                _appliedCapsuleFuseGapUnity = _settings.CapsuleFuseGap;
+
+                bool scaleOrKChanged = _appliedCapsuleScale != _settings.CapsuleColliderScale || _appliedCapsuleK != k;
+                if (modeChanged || scaleOrKChanged)
+                {
+                    foreach (KeyValuePair<int, MergeElement> kv in _viewsByHandle)
+                    {
+                        SyncCapsuleToKernel(kv.Value);
+                    }
+                    _appliedCapsuleScale = _settings.CapsuleColliderScale;
+                }
+            }
+
+            _appliedCapsuleK = k;
+        }
+
+        public GlassBoardMapping GetBaselineMapping()
+        {
+            return GlassBoardMapping.FromTable(
+                TableGeometry.CreateDefault(),
+                BoardSettings.ToWorldY(_settings.TrayTop),
+                BoardSettings.ToWorldY(_settings.BottomWallY),
+                BoardSettings.ToWorldX((_settings.TrayLeft + _settings.TrayRight) * 0.5f));
+        }
+
+        /// <summary>
+        /// Applies UseCustomTableCorners / TableFarLeft..TableNearLeft to _sim.Table. Idempotent and zero-allocation
+        /// when corners are unchanged; k/offset of _mapping never change. Callable in Edit or Play mode.
+        /// </summary>
+        public void ApplyTableGeometryFromSettings()
+        {
+            EnsureSimulation();
+            GlassVec2 c0, c1, c2, c3;
+            if (_settings.UseCustomTableCorners)
+            {
+                GlassBoardMapping map = _mapping;
+                float ppu = BoardSettings.PixelsPerUnit;
+                float dh = GameArt.DesignHeight;
+                GlassVec2 u0 = GlassBoardMapping.DesignPxToUnity(new GlassVec2(_settings.TableFarLeft.x, _settings.TableFarLeft.y), ppu, dh);
+                GlassVec2 u1 = GlassBoardMapping.DesignPxToUnity(new GlassVec2(_settings.TableFarRight.x, _settings.TableFarRight.y), ppu, dh);
+                GlassVec2 u2 = GlassBoardMapping.DesignPxToUnity(new GlassVec2(_settings.TableNearRight.x, _settings.TableNearRight.y), ppu, dh);
+                GlassVec2 u3 = GlassBoardMapping.DesignPxToUnity(new GlassVec2(_settings.TableNearLeft.x, _settings.TableNearLeft.y), ppu, dh);
+                c0 = map.ToPhysics(u0);
+                c1 = map.ToPhysics(u1);
+                c2 = map.ToPhysics(u2);
+                c3 = map.ToPhysics(u3);
+
+                if (!CornersEqual(_sim.Table.Corners, c0, c1, c2, c3))
+                {
+                    _sim.Table = new TableGeometry(c0, c1, c2, c3);
+                }
+            }
+            else
+            {
+                c0 = DefaultPhysicsCorners[0];
+                c1 = DefaultPhysicsCorners[1];
+                c2 = DefaultPhysicsCorners[2];
+                c3 = DefaultPhysicsCorners[3];
+                if (!CornersEqual(_sim.Table.Corners, c0, c1, c2, c3))
+                {
+                    _sim.Table = TableGeometry.CreateDefault();
+                }
+            }
+        }
+
+        private static bool CornersEqual(GlassVec2[] corners, GlassVec2 c0, GlassVec2 c1, GlassVec2 c2, GlassVec2 c3)
+        {
+            return corners != null && corners.Length == 4
+                && Near(corners[0], c0) && Near(corners[1], c1) && Near(corners[2], c2) && Near(corners[3], c3);
+        }
+
+        private static bool Near(GlassVec2 a, GlassVec2 b)
+        {
+            return Mathf.Abs(a.X - b.X) <= 1e-5f && Mathf.Abs(a.Y - b.Y) <= 1e-5f;
+        }
+
+        public void GetConfiguredPhysicsCorners(out GlassVec2 c0, out GlassVec2 c1, out GlassVec2 c2, out GlassVec2 c3)
+        {
+            if (!_settings.UseCustomTableCorners)
+            {
+                c0 = DefaultPhysicsCorners[0];
+                c1 = DefaultPhysicsCorners[1];
+                c2 = DefaultPhysicsCorners[2];
+                c3 = DefaultPhysicsCorners[3];
+                return;
+            }
+
+            GlassBoardMapping map = _mapping ?? GetBaselineMapping();
+            float ppu = BoardSettings.PixelsPerUnit;
+            float dh = GameArt.DesignHeight;
+            c0 = map.ToPhysics(GlassBoardMapping.DesignPxToUnity(new GlassVec2(_settings.TableFarLeft.x, _settings.TableFarLeft.y), ppu, dh));
+            c1 = map.ToPhysics(GlassBoardMapping.DesignPxToUnity(new GlassVec2(_settings.TableFarRight.x, _settings.TableFarRight.y), ppu, dh));
+            c2 = map.ToPhysics(GlassBoardMapping.DesignPxToUnity(new GlassVec2(_settings.TableNearRight.x, _settings.TableNearRight.y), ppu, dh));
+            c3 = map.ToPhysics(GlassBoardMapping.DesignPxToUnity(new GlassVec2(_settings.TableNearLeft.x, _settings.TableNearLeft.y), ppu, dh));
+        }
+
+        private void SubscribeSim()
+        {
+            _sim.Spawned += OnSimSpawned;
+            _sim.Removed += OnSimRemoved;
+            _sim.Fused += OnSimFused;
+        }
+
+        private void UnsubscribeSim()
+        {
+            if (_sim == null) return;
+            _sim.Spawned -= OnSimSpawned;
+            _sim.Removed -= OnSimRemoved;
+            _sim.Fused -= OnSimFused;
+        }
+
+        private void OnDestroy()
+        {
+            UnsubscribeSim();
+            if (_session != null)
+            {
+                _session.Dispenser.Changed -= RefreshShooterVisuals;
+                _session.Dispenser.Changed -= OnDispenserChanged;
+            }
         }
 
         // ---- Setup ------------------------------------------------------------
 
-        /// <summary>
-        /// Editor helper for building/saving Board.prefab: fills missing static Table children
-        /// without duplicating or moving ones already placed in the prefab.
-        /// </summary>
         public void BuildStaticContentInEditor(GameArt art)
         {
             if (art != null)
@@ -273,8 +454,6 @@ namespace JuiceZuneloCash.Runtime.Board
 
         private void Build()
         {
-            // Reuse the Table hierarchy stored in Board.prefab (or create it if absent); never
-            // duplicate walls or overwrite hand-edited positions/scales on existing children.
             Transform existingTable = transform.Find("Table");
             _root = existingTable != null ? existingTable : new GameObject("Table").transform;
             if (_root.parent != transform)
@@ -285,15 +464,6 @@ namespace JuiceZuneloCash.Runtime.Board
             BuildBackgrounds();
             BuildBounds();
 
-            if (_cellWall == null)
-            {
-                Transform cellNode = _root.Find("Cell");
-                if (cellNode == null) cellNode = _root.Find("Ceiling");
-                if (cellNode != null) _cellWall = cellNode.GetComponent<BoxCollider2D>();
-            }
-
-            // The dashed slice is a visual reference line across the slide area; a second, red copy
-            // is the 警戒线 and only shows once the pile gets pushed close to it.
             Sprite deadline = _art.Get(GameArt.FailLine);
             Vector2 lineSize = deadline != null ? GameArt.DesignSize(deadline) / BoardSettings.PixelsPerUnit : new Vector2(5f, 0.06f);
             float trayWidth = BoardSettings.ToWorldX(_settings.TrayRight - _settings.TrayLeft);
@@ -316,8 +486,9 @@ namespace JuiceZuneloCash.Runtime.Board
             _explosion = EnsureWorldSprite("Explosion", _art.Get(GameArt.Explosion), ShooterPosition, CupLayerManager.ExplosionSortingOrder, out _);
             _explosion.enabled = false;
 
-            // Dark backdrop for item targeting: above background/shadows/lines, below all cups.
-            // Clone Background's GameObject directly — verified to render in URP 2D Renderer with intact sprite/material setup.
+            _blastGlow = EnsureWorldSprite("BlastGlow", _art.Get(GameArt.Glow), ShooterPosition, CupLayerManager.ExplosionSortingOrder + 1, out _);
+            _blastGlow.enabled = false;
+
             Transform existingDimmer = _root.Find("TargetingDimmer");
             if (existingDimmer != null)
             {
@@ -338,7 +509,6 @@ namespace JuiceZuneloCash.Runtime.Board
             }
         }
 
-        /// <summary>The game background at design size, plus a stretched beach copy behind it that fills wide or tall screens.</summary>
         private void BuildBackgrounds()
         {
             Sprite background = _art.Get(GameArt.GameBackground);
@@ -370,8 +540,8 @@ namespace JuiceZuneloCash.Runtime.Board
 
         private void BuildBounds()
         {
-            // Closed four-wall slide arena: side walls run from the bottom rail (below the shooter)
-            // up to the inner top edge of the table. Existing prefab walls are left untouched.
+            // Legacy rectangular BoxCollider2D walls are kept as named nodes for prefab hierarchy only;
+            // they never participate in collision (GlassSimulation.TableGeometry owns trapezoid edges).
             float left = BoardSettings.ToWorldX(_settings.TrayLeft);
             float right = BoardSettings.ToWorldX(_settings.TrayRight);
             float bottom = BoardSettings.ToWorldY(_settings.BottomWallY);
@@ -385,38 +555,19 @@ namespace JuiceZuneloCash.Runtime.Board
             EnsureBox("BottomWall", new Vector2((left + right) * 0.5f, bottom - wallThickness * 0.5f), new Vector2(right - left + wallThickness * 2f, wallThickness));
         }
 
-        private void ApplyWallMaterials()
-        {
-            ApplyWallMaterialTo("WallLeft");
-            ApplyWallMaterialTo("WallRight");
-            ApplyWallMaterialTo("Ceiling");
-            ApplyWallMaterialTo("BottomWall");
-        }
-
-        private void ApplyWallMaterialTo(string name)
-        {
-            Transform child = _root != null ? _root.Find(name) : null;
-            if (child == null) return;
-            BoxCollider2D box = child.GetComponent<BoxCollider2D>();
-            if (box != null)
-            {
-                box.sharedMaterial = _wallMaterial;
-            }
-        }
-
         private void EnsureBox(string name, Vector2 position, Vector2 size)
         {
             Transform child = _root.Find(name);
             if (child != null)
             {
-                if (child.GetComponent<BoxCollider2D>() == null)
-                {
-                    child.gameObject.AddComponent<BoxCollider2D>();
-                }
+                BoxCollider2D existing = child.GetComponent<BoxCollider2D>();
+                if (existing != null) existing.enabled = false;
                 return;
             }
 
-            CreateBox(name, position, size);
+            GameObject created = CreateBox(name, position, size);
+            BoxCollider2D col = created.GetComponent<BoxCollider2D>();
+            if (col != null) col.enabled = false;
         }
 
         private SpriteRenderer EnsureWorldSprite(string name, Sprite sprite, Vector2 position, int sortingOrder, out bool created)
@@ -441,7 +592,6 @@ namespace JuiceZuneloCash.Runtime.Board
             return CreateWorldSprite(name, sprite, position, sortingOrder);
         }
 
-        /// <summary>Extends the background cover to whatever the camera shows (called when the aspect changes).</summary>
         public void FrameVisibleArea(float worldWidth, float worldHeight)
         {
             if (_cover == null)
@@ -464,6 +614,7 @@ namespace JuiceZuneloCash.Runtime.Board
             gameObject.transform.position = position;
             BoxCollider2D collider = gameObject.AddComponent<BoxCollider2D>();
             collider.size = size;
+            collider.enabled = false;
             return gameObject;
         }
 
@@ -480,221 +631,257 @@ namespace JuiceZuneloCash.Runtime.Board
 
         // ---- Frame ------------------------------------------------------------
 
-        private void FixedUpdate()
-        {
-            if (_state != BoardState.Playing)
-            {
-                return;
-            }
-
-            float deltaTime = Time.fixedDeltaTime;
-            float decay = Mathf.Pow(_settings.SlideDecayBase, deltaTime);
-            float restSpeedSq = _settings.RestSpeed * _settings.RestSpeed;
-
-            for (int i = 0; i < _elements.Count; i++)
-            {
-                MergeElement element = _elements[i];
-                if (element == null || !element.IsAlive || element.Body == null)
-                {
-                    continue;
-                }
-
-                Rigidbody2D body = element.Body;
-                body.drag = 0f;
-                if (body.IsSleeping())
-                {
-                    continue;
-                }
-
-                Vector2 velocity = body.velocity;
-                body.velocity = velocity.sqrMagnitude < restSpeedSq ? Vector2.zero : velocity * decay;
-            }
-        }
-
         private void Update()
         {
-            if (_session == null)
+            if (_session == null || _sim == null)
             {
                 return;
             }
 
-            UpdateProximityMerges(Time.deltaTime);
+            ApplyTableGeometryFromSettings();
+            SyncCollisionModeSettings();
+            SyncImpactSettings();
+            _sim.AdvanceFrame(Time.deltaTime);
             ProcessMergeQueue();
+            UpdateBombTouchClear();
             UpdateTableBounds();
             UpdateFailDetection(Time.deltaTime);
             UpdateInput();
             UpdateVisuals();
         }
 
-        // ---- Merging ------------------------------------------------------------
-
-        /// <summary>Called from a physics callback; only flags the pair, the merge itself runs next Update.</summary>
-        public void RequestMerge(MergeElement a, MergeElement b)
+        private void LateUpdate()
         {
-            if (a == null || b == null || a == b || a.IsMerging || b.IsMerging || a.Tier != b.Tier)
-            {
-                return;
-            }
-
-            if (_settings.MergeCooldown > 0f && Time.time < _mergeCooldownUntil)
-            {
-                return;
-            }
-
-            ResolveMergeRoles(a, b, out MergeElement target, out MergeElement incoming);
-            target.MarkMerging();
-            incoming.MarkMerging();
-            _mergeQueue.Enqueue((target, incoming));
+            TickCameraShake();
+            SyncViews();
         }
 
-        private static void ResolveMergeRoles(MergeElement a, MergeElement b, out MergeElement target, out MergeElement incoming)
+        private void TickCameraShake()
         {
-            if (a.MoveOrder != b.MoveOrder)
+            if (_camera == null)
             {
-                incoming = a.MoveOrder > b.MoveOrder ? a : b;
-                target = a.MoveOrder > b.MoveOrder ? b : a;
                 return;
             }
 
-            Vector2 velocityA = a.Body != null ? a.Body.velocity : Vector2.zero;
-            Vector2 velocityB = b.Body != null ? b.Body.velocity : Vector2.zero;
-            if (velocityA.sqrMagnitude > velocityB.sqrMagnitude + 0.001f)
+            if (_shakeAppliedOffset != Vector3.zero)
             {
-                incoming = a;
-                target = b;
+                _camera.transform.position -= _shakeAppliedOffset;
+                _shakeAppliedOffset = Vector3.zero;
+            }
+
+            if (!Application.isPlaying || Time.unscaledTime >= _shakeUntil || _shakeDuration <= 0f)
+            {
+                return;
+            }
+
+            float t = 1f - (_shakeUntil - Time.unscaledTime) / _shakeDuration;
+            float envelope = Mathf.Pow(1f - Mathf.Clamp01(t), 1.8f);
+            float amp = 0.16f * envelope;
+            float phase = Time.unscaledTime * 15f * Mathf.PI * 2f;
+            Vector3 offset = new Vector3(
+                (Mathf.Sin(phase) + Mathf.Sin(phase * 1.73f) * 0.5f) * amp * 0.7f,
+                (Mathf.Cos(phase * 1.21f) + Mathf.Sin(phase * 2.13f) * 0.5f) * amp,
+                0f);
+            _camera.transform.position += offset;
+            _shakeAppliedOffset = offset;
+        }
+
+        // ---- Kernel events and views -------------------------------------------
+
+        private void OnSimSpawned(GlassSpawnEvent e)
+        {
+            if (_sim == null) return;
+            _sim.TryGetBody(e.Handle, out GlassBody body);
+
+            if (body.IsBomb || e.Tier == 17)
+            {
+                if (_bombByHandle.ContainsKey(e.Handle)) return;
+                var gameObject = new GameObject("Bomb");
+                gameObject.transform.SetParent(_root, false);
+                gameObject.AddComponent<Rigidbody2D>();
+                gameObject.AddComponent<CircleCollider2D>();
+                gameObject.transform.position = ToVec(_mapping.ToUnity(body.Position));
+                var bomb = gameObject.AddComponent<BombBehaviour>();
+                bomb.PhysicsHandle = e.Handle;
+                bomb.Setup(this, _art);
+                float bombPhysR = Mathf.Max(0.05f, _settings.BombRadius * _mapping.PhysicsPerUnity * Mathf.Max(0.05f, _settings.CapsuleColliderScale));
+                _sim.ConfigureCapsule(e.Handle, 0f, 0f, bombPhysR * 2f, bombPhysR * 2f);
+                _bombByHandle.Add(e.Handle, bomb);
+                _bombs.Add(bomb);
+                return;
+            }
+
+            if (_viewsByHandle.ContainsKey(e.Handle)) return;
+            Vector2 worldPos = GetViewRootUnity(in body);
+            MergeElement element;
+            GameObject cupGo;
+            if (_cupPrefab != null)
+            {
+                element = Instantiate(_cupPrefab, _root, false);
+                cupGo = element.gameObject;
+                cupGo.transform.position = worldPos;
             }
             else
             {
-                target = a;
-                incoming = b;
+                cupGo = new GameObject("Cup" + e.Tier);
+                cupGo.transform.SetParent(_root, false);
+                cupGo.transform.position = worldPos;
+                cupGo.AddComponent<Rigidbody2D>();
+                var visual = new GameObject("Visual");
+                visual.transform.SetParent(cupGo.transform, false);
+                visual.AddComponent<SpriteRenderer>();
+                element = cupGo.AddComponent<MergeElement>();
             }
+
+            cupGo.name = "Cup" + e.Tier;
+            element.PhysicsHandle = e.Handle;
+            element.Setup(this, e.Tier, _art);
+            _viewsByHandle.Add(e.Handle, element);
+            _elements.Add(element);
+            EnsureCupLayerManager().Register(element);
+            element.ApplyViewTransform(worldPos, body.Growth);
+            SyncCapsuleToKernel(element);
+        }
+
+        private void OnSimRemoved(GlassRemoveEvent e)
+        {
+            if (_bombByHandle.TryGetValue(e.Handle, out BombBehaviour bomb))
+            {
+                _bombByHandle.Remove(e.Handle);
+                _bombs.Remove(bomb);
+                if (bomb != null && !bomb.IsExploded)
+                {
+                    DestroyObject(bomb.gameObject);
+                }
+                return;
+            }
+
+            if (_viewsByHandle.TryGetValue(e.Handle, out MergeElement element))
+            {
+                _viewsByHandle.Remove(e.Handle);
+                _elements.Remove(element);
+                if (_cupLayers != null) _cupLayers.Unregister(element);
+                if (element != null)
+                {
+                    element.MarkMerging();
+                    DestroyObject(element.gameObject);
+                }
+            }
+        }
+
+        private void OnSimFused(GlassFusionEvent evt)
+        {
+            // Business updates run in Update via ProcessMergeQueue, never inside a kernel callback.
+            _fusionEventQueue.Enqueue(evt);
         }
 
         private void ProcessMergeQueue()
         {
-            while (_mergeQueue.Count > 0)
+            while (_fusionEventQueue.Count > 0)
             {
-                (MergeElement target, MergeElement incoming) = _mergeQueue.Dequeue();
-                if (target == null || incoming == null
-                    || !target.gameObject.activeInHierarchy || !incoming.gameObject.activeInHierarchy)
+                GlassFusionEvent evt = _fusionEventQueue.Dequeue();
+                if (_session == null) continue;
+
+                int sessionTier = GlassBoardRules.SessionResultingTier(in evt);
+                Vector2 unityPoint = ToVec(_mapping.ToUnity(evt.Point));
+                LastMergeUnityPosition = unityPoint;
+                MergeReport report = _session.OnMerge(sessionTier);
+                Merged?.Invoke(report);
+                if (_vfx != null)
                 {
+                    if (GlassBoardRules.IsVanishResult(in evt))
+                    {
+                        _vfx.PlayBombDust(unityPoint, _settings.BombExplosionRadius * 0.8f);
+                    }
+
+                    Vector2 vfxPos = unityPoint + new Vector2(0f, 0.1f);
+                    float vfxScale = _settings.MergeVfxScale * _mapping.UnityPerPhysics;
+                    _vfx.PlayMergeBurst(vfxPos, evt.SourceTier, vfxScale);
+                }
+            }
+        }
+
+        private void SyncCapsuleToKernel(MergeElement view)
+        {
+            if (view == null || _sim == null || _mapping == null) return;
+            if (_sim.CollisionMode != GlassCollisionMode.Capsule) return;
+            CapsuleCollider2D capsule = view.Capsule;
+            if (capsule == null) return;
+
+            float scale = Mathf.Max(0.01f, _settings.CapsuleColliderScale);
+            float invK = _mapping.PhysicsPerUnity;
+            float bsx = view.BaseScale.x;
+            float bsy = view.BaseScale.y;
+
+            float centerLocalX = capsule.transform.localPosition.x + capsule.offset.x;
+            float centerLocalY = capsule.transform.localPosition.y + capsule.offset.y;
+
+            float offPhysX = centerLocalX * bsx * scale * invK;
+            float offPhysY = centerLocalY * bsy * scale * invK;
+            float sizePhysX = capsule.size.x * bsx * scale * invK;
+            float sizePhysY = capsule.size.y * bsy * scale * invK;
+            _sim.ConfigureCapsule(view.PhysicsHandle, offPhysX, offPhysY, sizePhysX, sizePhysY);
+        }
+
+        private void SyncViews()
+        {
+            if (_sim == null || _mapping == null) return;
+
+            for (int i = 0; i < _sim.BodyCount; i++)
+            {
+                GlassBody b = _sim.GetBodyAt(i);
+                if (b.Retired) continue;
+
+                if (_bombByHandle.TryGetValue(b.Handle, out BombBehaviour bomb))
+                {
+                    if (bomb != null)
+                    {
+                        Vector2 bombPosU = ToVec(_mapping.ToUnity(b.Position));
+                        Vector3 current = bomb.transform.position;
+                        Vector3 target = new Vector3(bombPosU.x, bombPosU.y, current.z);
+                        if (current != target) bomb.transform.position = target;
+                    }
                     continue;
                 }
 
-                Merge(target, incoming);
-            }
-        }
-
-        private void Merge(MergeElement target, MergeElement incoming)
-        {
-            if (_settings.MergeCooldown > 0f)
-            {
-                _mergeCooldownUntil = Time.time + _settings.MergeCooldown;
-            }
-
-            int resultingTier = target.Tier + 1;
-            Vector2 impactOffset = target.transform.position - incoming.transform.position;
-            Vector2 incomingVelocity = incoming.Body != null ? incoming.Body.velocity : Vector2.zero;
-
-            DestroyElementObject(incoming);
-
-            // resultingTier above the max means two top-tier cups vanished.
-            MergeReport report = _session.OnMerge(resultingTier);
-            if (report.Vanished)
-            {
-                DestroyElementObject(target);
-            }
-            else
-            {
-                target.CompleteMergeUpgrade();
-                target.ApplyTier(resultingTier, _art);
-            }
-
-            Merged?.Invoke(report);
-
-            if (!report.Vanished)
-            {
-                TryChainMerge(target);
-                if (!target.IsMerging && target.IsAlive)
+                if (_viewsByHandle.TryGetValue(b.Handle, out MergeElement view) && view != null)
                 {
-                    ApplyMergeInertia(target, impactOffset, incomingVelocity);
+                    if (view.Tier != b.Tier)
+                    {
+                        view.ApplyTier(b.Tier, _art);
+                        SyncCapsuleToKernel(view);
+                    }
+                    view.ApplyViewTransform(GetViewRootUnity(in b), b.Growth);
                 }
             }
         }
 
-        private void ApplyMergeInertia(MergeElement cup, Vector2 impactOffset, Vector2 incomingVelocity)
+        private Vector2 GetViewRootUnity(in GlassBody b)
         {
-            if (_settings.MergeInertiaSpeed <= 0f || cup == null || !cup.IsAlive || cup.Body == null)
+            if (_sim != null && _sim.CollisionMode == GlassCollisionMode.Capsule)
             {
-                return;
+                return ToVec(_mapping.ToUnity(b.Position));
             }
-
-            Vector2 direction = impactOffset.sqrMagnitude > 0.0004f
-                ? impactOffset.normalized
-                : (incomingVelocity.sqrMagnitude > 0.01f ? incomingVelocity.normalized : Vector2.up);
-            cup.Body.velocity = direction * _settings.MergeInertiaSpeed;
-            cup.Body.WakeUp();
+            return ToVec(_mapping.ToUnity(b.FootCenter));
         }
 
-        private void TryChainMerge(MergeElement upgraded)
+        private GlassVec2 PhysicsBodyPositionForViewRoot(Vector2 unityViewRoot, int tier)
         {
-            for (int i = 0; i < _elements.Count; i++)
+            GlassVec2 phys = _mapping.ToPhysics(ToGv(unityViewRoot));
+            if (_sim != null && _sim.CollisionMode == GlassCollisionMode.Capsule)
             {
-                MergeElement other = _elements[i];
-                if (other == null || other == upgraded || !other.IsAlive || other.IsMerging || other.Tier != upgraded.Tier)
-                {
-                    continue;
-                }
-
-                float reach = (upgraded.Shape.Size.x * Mathf.Abs(upgraded.transform.localScale.x)
-                    + other.Shape.Size.x * Mathf.Abs(other.transform.localScale.x)) * 0.5f + _settings.MergeGap;
-                Vector2 delta = (Vector2)(other.transform.position - upgraded.transform.position);
-                if (delta.sqrMagnitude <= reach * reach)
-                {
-                    RequestMerge(upgraded, other);
-                    break;
-                }
+                return phys;
             }
+            GlassVec2 fs = GlassTierCatalog.Get(tier).FootShift;
+            return new GlassVec2(phys.X - fs.X, phys.Y - fs.Y);
         }
 
         public MergeElement SpawnElement(int tier, Vector2 position)
         {
-            GameObject gameObject;
-            MergeElement element;
-            if (_cupPrefab != null)
-            {
-                element = Instantiate(_cupPrefab, _root, false);
-                gameObject = element.gameObject;
-                gameObject.transform.position = position;
-            }
-            else
-            {
-                gameObject = new GameObject("Cup" + tier);
-                gameObject.transform.SetParent(_root, false);
-                gameObject.transform.position = position;
-
-                gameObject.AddComponent<Rigidbody2D>();
-                var visual = new GameObject("Visual");
-                visual.transform.SetParent(gameObject.transform, false);
-                visual.AddComponent<SpriteRenderer>();
-                element = gameObject.AddComponent<MergeElement>();
-            }
-
-            gameObject.name = "Cup" + tier;
-            Rigidbody2D body = gameObject.GetComponent<Rigidbody2D>();
-            if (body == null) body = gameObject.AddComponent<Rigidbody2D>();
-            body.gravityScale = 0f;
-            body.drag = 0f;
-            body.interpolation = RigidbodyInterpolation2D.Interpolate;
-            body.collisionDetectionMode = CollisionDetectionMode2D.Continuous;
-            body.freezeRotation = true;
-            body.sharedMaterial = _physicsMaterial;
-
-            element.Setup(this, tier, _art);
-            body.mass = BoardSettings.GetTierMass(tier);
-            _elements.Add(element);
-            EnsureCupLayerManager().Register(element);
-            return element;
+            EnsureSimulation();
+            GlassVec2 physPos = PhysicsBodyPositionForViewRoot(position, tier);
+            int handle = _sim.SpawnGlass(tier, physPos, default(GlassVec2), 1f);
+            return _viewsByHandle.TryGetValue(handle, out MergeElement view) ? view : null;
         }
 
         public CupLayerManager CupLayers
@@ -711,20 +898,37 @@ namespace JuiceZuneloCash.Runtime.Board
 
         public void RemoveElement(MergeElement element)
         {
-            if (element == null || !_elements.Contains(element))
+            if (element == null) return;
+
+            if (_sim != null && element.PhysicsHandle > 0 && _sim.TryGetSlot(element.PhysicsHandle, out _))
             {
+                int handle = element.PhysicsHandle;
+                _sim.RemoveGlass(handle);
+                _sim.FlushRetired();
                 return;
             }
 
-            int tier = element.Tier;
-            DestroyElementObject(element);
-            ElementDestroyed?.Invoke(tier);
+            if (_elements.Contains(element))
+            {
+                int tier = element.Tier;
+                DestroyElementObject(element);
+                ElementDestroyed?.Invoke(tier);
+            }
+        }
+
+        private void RemoveElementByHandle(int handle)
+        {
+            if (_sim != null && _sim.TryGetSlot(handle, out _))
+            {
+                _sim.RemoveGlass(handle);
+            }
         }
 
         private void DestroyElementObject(MergeElement element)
         {
             element.MarkMerging();
             _elements.Remove(element);
+            _viewsByHandle.Remove(element.PhysicsHandle);
             if (_cupLayers != null) _cupLayers.Unregister(element);
             DestroyObject(element.gameObject);
         }
@@ -744,164 +948,25 @@ namespace JuiceZuneloCash.Runtime.Board
 
         // ---- Fail detection ---------------------------------------------------
 
-        // ---- Cell target wall merging ---------------------------------------------
-
-        /// <summary>True when this collider is the configured Cell target wall.</summary>
-        public bool IsCellWall(Collider2D collider)
-        {
-            return _cellWall != null && collider != null && collider == _cellWall;
-        }
-
-        /// <summary>
-        /// Cup-to-cup contact callback: any same-tier contact merges by default (the hit cup absorbs
-        /// the incoming one); when MergeOnlyAtCell is enabled only contacts at the Cell wall merge.
-        /// </summary>
-        public void NotifyCupTouch(MergeElement a, MergeElement b)
-        {
-            if (_settings.MergeOnlyAtCell && !IsCupAtCell(a) && !IsCupAtCell(b))
-            {
-                return;
-            }
-
-            RequestMerge(a, b);
-        }
-
-        /// <summary>Whether a cup is within the Cell wall's merge reach.</summary>
-        public bool IsCupAtCell(MergeElement cup)
-        {
-            if (_cellWall == null || cup == null || !cup.IsAlive)
-            {
-                return false;
-            }
-
-            Vector2 pos = cup.transform.position;
-            Vector2 closest = _cellWall.bounds.ClosestPoint(pos);
-            float reach = cup.Shape.Size.x * 0.5f * Mathf.Abs(cup.transform.localScale.x) + _settings.CellMergeReach;
-            Vector2 delta = pos - closest;
-            return delta.sqrMagnitude <= reach * reach;
-        }
-
-        private void UpdateProximityMerges(float deltaTime)
-        {
-            if (_state != BoardState.Playing)
-            {
-                return;
-            }
-
-            _mergeScanTimer += deltaTime;
-            if (_mergeScanTimer < Mathf.Max(0.01f, _settings.MergeScanInterval))
-            {
-                return;
-            }
-
-            _mergeScanTimer = 0f;
-            ScanProximityMerges();
-        }
-
-        /// <summary>
-        /// Periodic non-collision pairing scan: same-tier alive cups whose collider gap is at most
-        /// MergeGap are enqueued through RequestMerge. Iteration order follows _elements so pairs are stable.
-        /// </summary>
-        public void ScanProximityMerges()
-        {
-            if (_state != BoardState.Playing)
-            {
-                return;
-            }
-
-            if (_settings.MergeCooldown > 0f && Time.time < _mergeCooldownUntil)
-            {
-                return;
-            }
-
-            Physics2D.SyncTransforms();
-            float gap = Mathf.Max(0f, _settings.MergeGap);
-
-            for (int i = 0; i < _elements.Count; i++)
-            {
-                MergeElement a = _elements[i];
-                if (a == null || !a.IsAlive || a.IsMerging)
-                {
-                    continue;
-                }
-
-                Collider2D colliderA = a.Collider;
-                if (colliderA == null || !colliderA.enabled)
-                {
-                    continue;
-                }
-
-                for (int j = i + 1; j < _elements.Count; j++)
-                {
-                    MergeElement b = _elements[j];
-                    if (b == null || !b.IsAlive || b.IsMerging || b.Tier != a.Tier)
-                    {
-                        continue;
-                    }
-
-                    if (_settings.MergeOnlyAtCell && !IsCupAtCell(a) && !IsCupAtCell(b))
-                    {
-                        continue;
-                    }
-
-                    Collider2D colliderB = b.Collider;
-                    if (colliderB == null || !colliderB.enabled)
-                    {
-                        continue;
-                    }
-
-                    if (Physics2D.Distance(colliderA, colliderB).distance <= gap)
-                    {
-                        RequestMerge(a, b);
-                        break;
-                    }
-                }
-            }
-        }
-
-        /// <summary>
-        /// Maintains StackTop display value and a soft safety net for cups squeezed far outside the arena walls.
-        /// </summary>
         private void UpdateTableBounds()
         {
             _stackTop = float.MinValue;
-            float floor = FloorWorldY;
-            float minX = BoardSettings.ToWorldX(_settings.TrayLeft) - 0.5f;
-            float maxX = BoardSettings.ToWorldX(_settings.TrayRight) + 0.5f;
-            float minY = BoardSettings.ToWorldY(_settings.BottomWallY) - 0.5f;
-            float maxY = BoardSettings.ToWorldY(_settings.TrayTop) + 0.5f;
+            if (_sim == null) return;
 
-            for (int i = 0; i < _elements.Count; i++)
+            for (int i = 0; i < _sim.BodyCount; i++)
             {
-                MergeElement element = _elements[i];
-                if (element == null || !element.IsAlive)
-                {
-                    continue;
-                }
-
-                _stackTop = Mathf.Max(_stackTop, element.Top);
-
-                Vector2 pos = element.transform.position;
-                if (pos.x < minX || pos.x > maxX || pos.y < minY || pos.y > maxY)
-                {
-                    float clampedX = Mathf.Clamp(pos.x, minX + 0.5f, maxX - 0.5f);
-                    float clampedY = Mathf.Clamp(pos.y, minY + 0.5f, maxY - 0.5f);
-                    element.Body.position = new Vector2(clampedX, clampedY);
-                    element.Body.velocity = Vector2.zero;
-                }
+                GlassBody b = _sim.GetBodyAt(i);
+                if (b.Retired || b.IsBomb) continue;
+                float topY = _mapping.ToUnity(new GlassVec2(0f, _sim.GetTopEdgeY(in b))).Y;
+                if (topY > _stackTop) _stackTop = topY;
             }
 
-            if (_elements.Count == 0)
+            if (_stackTop == float.MinValue)
             {
-                _stackTop = floor;
+                _stackTop = FloorWorldY;
             }
         }
 
-        /// <summary>
-        /// Three-state bottom line: Normal -> Approaching (settled cup within WarningDistance for
-        /// AlertOnDelay, yellow-red pulse) -> Crossing (past line but not failed yet, faster and redder
-        /// flash until Fail or back to safety). Cups inside LaunchGraceSeconds never warn or fail.
-        /// </summary>
         private void UpdateFailDetection(float deltaTime)
         {
             if (_state != BoardState.Playing)
@@ -917,33 +982,42 @@ namespace JuiceZuneloCash.Runtime.Board
             bool anyCrossing = false;
             bool anySettledCrossing = false;
 
-            for (int i = 0; i < _elements.Count; i++)
+            if (_sim != null)
             {
-                MergeElement element = _elements[i];
-                if (element == null || !element.IsAlive || element.Body == null)
+                for (int i = 0; i < _sim.BodyCount; i++)
                 {
-                    continue;
-                }
+                    GlassBody body = _sim.GetBodyAt(i);
+                    if (body.Retired || body.IsBomb) continue;
 
-                if (element.WasLaunchedWithin(_settings.LaunchGraceSeconds))
-                {
-                    continue;
-                }
-
-                float metricY = _settings.WholeItemPastLine ? element.Top : element.Bottom;
-                bool settled = IsSettledCup(element, maxSettledSpeedSq);
-
-                if (metricY < lineY)
-                {
-                    anyCrossing = true;
-                    if (settled)
+                    _viewsByHandle.TryGetValue(body.Handle, out MergeElement view);
+                    bool recentlyLaunched = view != null && view.WasLaunchedWithin(_settings.LaunchGraceSeconds);
+                    if (recentlyLaunched || (body.FromLauncher && body.InFlight))
                     {
-                        anySettledCrossing = true;
+                        continue;
                     }
-                }
-                else if (settled && metricY <= lineY + _settings.WarningDistance)
-                {
-                    hasNearSettled = true;
+
+                    float metricY;
+                    if (_settings.WholeItemPastLine)
+                    {
+                        metricY = _mapping.ToUnity(new GlassVec2(0f, _sim.GetTopEdgeY(in body))).Y;
+                    }
+                    else
+                    {
+                        metricY = _mapping.ToUnity(new GlassVec2(0f, _sim.GetBottomEdgeY(in body))).Y;
+                    }
+
+                    GlassVec2 velU = _mapping.ToUnityDirection(body.Velocity);
+                    bool settled = velU.X * velU.X + velU.Y * velU.Y <= maxSettledSpeedSq && !recentlyLaunched;
+
+                    if (metricY < lineY)
+                    {
+                        anyCrossing = true;
+                        if (settled) anySettledCrossing = true;
+                    }
+                    else if (settled && metricY <= lineY + _settings.WarningDistance)
+                    {
+                        hasNearSettled = true;
+                    }
                 }
             }
 
@@ -976,13 +1050,6 @@ namespace JuiceZuneloCash.Runtime.Board
                     SetWarningState(FailWarningState.Normal);
                 }
             }
-        }
-
-        private bool IsSettledCup(MergeElement element, float maxSpeedSq)
-        {
-            return element.Body != null
-                && element.Body.velocity.sqrMagnitude <= maxSpeedSq
-                && !element.WasLaunchedWithin(_settings.LaunchGraceSeconds);
         }
 
         private void SetWarningState(FailWarningState state)
@@ -1043,16 +1110,23 @@ namespace JuiceZuneloCash.Runtime.Board
                 return;
             }
 
-            if (Input.GetMouseButtonDown(0))
+            if (Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1))
             {
-                if (IsPointerOverUi())
+                if (_targetingItem.HasValue)
                 {
+                    if (Input.GetMouseButtonDown(1) || IsPointerOverUi())
+                    {
+                        CancelTargeting();
+                    }
+                    else
+                    {
+                        HandleTargetingTap();
+                    }
                     return;
                 }
 
-                if (_targetingItem.HasValue)
+                if (Input.GetMouseButtonDown(1) || IsPointerOverUi())
                 {
-                    HandleTargetingTap();
                     return;
                 }
 
@@ -1078,14 +1152,9 @@ namespace JuiceZuneloCash.Runtime.Board
 
         private void UpdateAim(Vector3 screenPosition)
         {
-            Vector2 offset = ScreenToWorld(screenPosition) - ShooterPosition;
-            if (offset.y <= 0.05f)
-            {
-                offset = Vector2.up;
-            }
-
-            float angle = Mathf.Clamp(Vector2.SignedAngle(Vector2.up, offset), -_settings.MaxAimAngle, _settings.MaxAimAngle);
-            _aimDirection = Quaternion.Euler(0f, 0f, angle) * (Vector3)Vector2.up;
+            Vector2 world = ScreenToWorld(screenPosition);
+            _shooterWorldX = ClampShooterWorldX(world.x);
+            RefreshShooterVisuals();
 
             float radius = _bombArmed ? _settings.BombRadius : CurrentColliderWidth() * 0.5f;
             Sprite lineSprite = _art != null && _art.Get(GameArt.AimLine) != null ? _art.Get(GameArt.AimLine) : _aimLine.sprite;
@@ -1094,30 +1163,48 @@ namespace JuiceZuneloCash.Runtime.Board
             Vector2 lineSize = lineSprite != null ? lineSprite.bounds.size : new Vector2(0.04f, 3.325f);
             _aimLine.enabled = true;
             _aimLine.sortingOrder = CupLayerManager.AimLineSortingOrder;
-            // 长度固定用贴图原始长度（localScale.y = 1，不拉伸），只调宽度
-            _aimLine.transform.position = ShooterPosition + _aimDirection * (radius + lineSize.y * 0.5f);
-            _aimLine.transform.rotation = Quaternion.Euler(0f, 0f, angle);
+            // 方向固定朝上，只随发射位置左右平移；长度固定用贴图原始长度（localScale.y = 1），只调宽度
+            _aimLine.transform.position = ShooterPosition + Vector2.up * (radius + lineSize.y * 0.5f);
+            _aimLine.transform.rotation = Quaternion.identity;
             _aimLine.transform.localScale = new Vector3(
                 lineSize.x > 0.0001f ? _settings.AimLineWidth / lineSize.x : 1f,
                 1f,
                 1f);
         }
 
-        private float CurrentColliderWidth()
+        private float ClampShooterWorldX(float worldX)
         {
-            if (_cupPrefab != null)
-            {
-                CapsuleCollider2D capsule = _cupPrefab.GetComponentInChildren<CapsuleCollider2D>(true);
-                if (capsule != null)
-                {
-                    return capsule.size.x * Mathf.Abs(capsule.transform.lossyScale.x);
-                }
-            }
-
-            return 0.36f;
+            float halfWidth = CurrentShooterHalfWidth() + 0.02f;
+            float minX = BoardSettings.ToWorldX(_settings.TrayLeft) + halfWidth;
+            float maxX = BoardSettings.ToWorldX(_settings.TrayRight) - halfWidth;
+            return maxX >= minX ? Mathf.Clamp(worldX, minX, maxX) : (minX + maxX) * 0.5f;
         }
 
-        /// <summary>Player input gate for a billiard push: cooldown, previous push settled (or timed out), spot clear.</summary>
+        private float CurrentShooterHalfWidth()
+        {
+            if (_bombArmed)
+            {
+                return _settings.BombRadius;
+            }
+
+            Sprite sprite = _session != null && _art != null ? _art.Cup(_session.Dispenser.CurrentTier) : null;
+            if (sprite != null)
+            {
+                return (GameArt.DesignSize(sprite).x / BoardSettings.PixelsPerUnit) * Mathf.Max(0.01f, _settings.CupScale) * 0.5f;
+            }
+
+            return CurrentColliderWidth() * 0.5f;
+        }
+
+        private float CurrentColliderWidth()
+        {
+            if (_mapping == null) EnsureSimulation();
+            int tier = _session != null && _session.Dispenser.CurrentTier > 0 ? _session.Dispenser.CurrentTier : 1;
+            GlassTierDefinition def = GlassTierCatalog.Get(tier);
+            float radiusUnity = def.BodyRadius * GlassTuning.Fusion.BodyRadiusBoost * _mapping.UnityPerPhysics;
+            return radiusUnity * 2f;
+        }
+
         private bool CanStartPush()
         {
             if (Time.time < _launchCooldownUntil)
@@ -1125,36 +1212,31 @@ namespace JuiceZuneloCash.Runtime.Board
                 return false;
             }
 
-            if (_settings.RequireSettleToPush && Time.time - _lastPushAt < _settings.MaxPushTravelTime)
+            if (_sim != null)
             {
-                float maxSpeedSq = _settings.StableSpeed * _settings.StableSpeed * 4f;
-                for (int i = 0; i < _elements.Count; i++)
+                if (_settings.RequireSettleToPush && Time.time - _lastPushAt < _settings.MaxPushTravelTime)
                 {
-                    MergeElement element = _elements[i];
-                    if (element != null && element.IsAlive && element.Body != null
-                        && element.Body.velocity.sqrMagnitude > maxSpeedSq)
+                    float maxSpeedSq = _settings.StableSpeed * _settings.StableSpeed * 4f;
+                    for (int i = 0; i < _sim.BodyCount; i++)
                     {
-                        return false;
+                        GlassBody b = _sim.GetBodyAt(i);
+                        if (b.Retired) continue;
+                        GlassVec2 vu = _mapping.ToUnityDirection(b.Velocity);
+                        if (vu.X * vu.X + vu.Y * vu.Y > maxSpeedSq) return false;
                     }
                 }
 
-                for (int i = 0; i < _bombs.Count; i++)
+                float spotRadius = CurrentColliderWidth() * 0.5f * 0.85f;
+                GlassVec2 shooterP = ToGv(ShooterPosition);
+                for (int i = 0; i < _sim.BodyCount; i++)
                 {
-                    if (_bombs[i] != null && _bombs[i].Body != null
-                        && _bombs[i].Body.velocity.sqrMagnitude > maxSpeedSq)
-                    {
-                        return false;
-                    }
-                }
-            }
-
-            float spotRadius = CurrentColliderWidth() * 0.5f * 0.85f;
-            int overlapCount = Physics2D.OverlapCircleNonAlloc(ShooterPosition, spotRadius, _overlapBuffer);
-            for (int i = 0; i < overlapCount; i++)
-            {
-                if (_overlapBuffer[i] != null && _overlapBuffer[i].GetComponentInParent<MergeElement>() != null)
-                {
-                    return false;
+                    GlassBody b = _sim.GetBodyAt(i);
+                    if (b.Retired) continue;
+                    GlassVec2 cupU = _mapping.ToUnity(b.FootCenter);
+                    float dx = cupU.X - shooterP.X;
+                    float dy = cupU.Y - shooterP.Y;
+                    float reach = spotRadius + b.RimRadius * _mapping.UnityPerPhysics;
+                    if (dx * dx + dy * dy <= reach * reach) return false;
                 }
             }
 
@@ -1168,6 +1250,8 @@ namespace JuiceZuneloCash.Runtime.Board
                 return;
             }
 
+            EnsureSimulation();
+
             if (_bombArmed)
             {
                 if (!_session.TryUseItem(ItemType.Bomb))
@@ -1179,7 +1263,8 @@ namespace JuiceZuneloCash.Runtime.Board
                 _launchCooldownUntil = Time.time + _settings.LaunchCooldown;
                 _lastPushAt = Time.time;
                 _bombArmed = false;
-                SpawnBomb(_aimDirection);
+                StopShooterFuseGlow();
+                SpawnBomb(Vector2.up);
                 BombArmedChanged?.Invoke(false);
                 Launched?.Invoke(0);
             }
@@ -1188,16 +1273,28 @@ namespace JuiceZuneloCash.Runtime.Board
                 _launchCooldownUntil = Time.time + _settings.LaunchCooldown;
                 _lastPushAt = Time.time;
                 int tier = _session.Dispenser.Pop(HasHighTier);
-                MergeElement element = SpawnElement(tier, ShooterPosition + _aimDirection * 0.05f);
-                element.Body.velocity = _aimDirection * _settings.LaunchSpeed;
-                element.MarkLaunched();
+                float speed = GlassBoardRules.LaunchSpeedForTier(tier);
+                Vector2 launchWorldPos = ShooterPosition + Vector2.up * 0.05f;
+                GlassVec2 physPos = PhysicsBodyPositionForViewRoot(launchWorldPos, tier);
+                int handle = _sim.Launch(tier, physPos, new GlassVec2(0f, speed));
+                if (_viewsByHandle.TryGetValue(handle, out MergeElement element) && element != null)
+                {
+                    element.MarkLaunched();
+                    if (_sim.TryGetBody(handle, out GlassBody lb))
+                    {
+                        element.ApplyViewTransform(GetViewRootUnity(in lb), lb.Growth);
+                    }
+                    else
+                    {
+                        element.ApplyViewTransform(launchWorldPos, 1f);
+                    }
+                }
                 Launched?.Invoke(tier);
             }
 
             RefreshShooterVisuals();
         }
 
-        /// <summary>True when a screen press lands inside the table/launcher band (between TrayTop and BottomWallY, plus margins).</summary>
         public bool IsInLaunchArea(Vector3 screenPosition)
         {
             if (!_settings.RestrictLaunchArea)
@@ -1280,22 +1377,28 @@ namespace JuiceZuneloCash.Runtime.Board
         private void HandleTargetingTap()
         {
             Vector2 world = ScreenToWorld(Input.mousePosition);
-            int count = Physics2D.OverlapCircleNonAlloc(world, 0.15f, _overlapBuffer);
             MergeElement best = null;
-            float bestDistance = float.MaxValue;
-            for (int i = 0; i < count; i++)
-            {
-                MergeElement element = _overlapBuffer[i] != null ? _overlapBuffer[i].GetComponentInParent<MergeElement>() : null;
-                if (element == null || !element.IsAlive)
-                {
-                    continue;
-                }
+            float bestDistanceSq = float.MaxValue;
 
-                float distance = ((Vector2)element.transform.position - world).sqrMagnitude;
-                if (distance < bestDistance)
+            if (_sim != null)
+            {
+                for (int i = 0; i < _sim.BodyCount; i++)
                 {
-                    bestDistance = distance;
-                    best = element;
+                    GlassBody b = _sim.GetBodyAt(i);
+                    if (b.Retired || b.IsBomb) continue;
+                    GlassVec2 cupU = _mapping.ToUnity(b.FootCenter);
+                    float dx = cupU.X - world.x;
+                    float dy = cupU.Y - world.y;
+                    float distSq = dx * dx + dy * dy;
+                    float hitRadius = Mathf.Max(0.15f, b.RimRadius * _mapping.UnityPerPhysics);
+                    if (distSq <= hitRadius * hitRadius && distSq < bestDistanceSq)
+                    {
+                        if (_viewsByHandle.TryGetValue(b.Handle, out MergeElement candidate) && candidate != null && candidate.IsAlive)
+                        {
+                            bestDistanceSq = distSq;
+                            best = candidate;
+                        }
+                    }
                 }
             }
 
@@ -1303,39 +1406,51 @@ namespace JuiceZuneloCash.Runtime.Board
             {
                 ElementSelected?.Invoke(best, _targetingItem.Value);
             }
+            else
+            {
+                // 道具蒙层上点击空白位置：关闭本次道具使用界面。
+                CancelTargeting();
+            }
         }
 
-        /// <summary>Runs the targeted item on the chosen cup (after the "This one?" confirmation).</summary>
         public bool ApplyTargetedItem(MergeElement element, ItemType item)
         {
-            if (element == null || !element.IsAlive || !_elements.Contains(element))
+            if (element == null || !element.IsAlive) return false;
+
+            if (element.PhysicsHandle > 0 && _sim != null && _sim.TryGetSlot(element.PhysicsHandle, out _))
             {
-                return false;
-            }
+                int handle = element.PhysicsHandle;
+                switch (item)
+                {
+                    case ItemType.Hammer:
+                        if (_vfx != null)
+                        {
+                            _vfx.PlayHammerHit(element.transform.position, element.Tier);
+                        }
+                        RemoveElement(element);
+                        return true;
 
-            switch (item)
-            {
-                case ItemType.Hammer:
-                    if (_vfx != null)
-                    {
-                        _vfx.PlayHammerHit(element.transform.position, element.Tier);
-                    }
+                    case ItemType.Upgrade:
+                        if (!_session.OnUpgradeItem(element.Tier, out int newTier))
+                        {
+                            return false;
+                        }
+                        _sim.SetTier(handle, newTier);
+                        element.ApplyTier(newTier, _art);
+                        SyncCapsuleToKernel(element);
+                        if (_sim.TryGetBody(handle, out GlassBody upgradedBody))
+                        {
+                            Vector2 posU = GetViewRootUnity(in upgradedBody);
+                            element.ApplyViewTransform(posU, upgradedBody.Growth);
+                        }
+                        return true;
 
-                    RemoveElement(element);
-                    return true;
-
-                case ItemType.Upgrade:
-                    if (!_session.OnUpgradeItem(element.Tier, out int newTier))
-                    {
+                    default:
                         return false;
-                    }
-
-                    element.ApplyTier(newTier, _art);
-                    return true;
-
-                default:
-                    return false;
+                }
             }
+
+            return false;
         }
 
         public bool ArmBomb()
@@ -1348,6 +1463,7 @@ namespace JuiceZuneloCash.Runtime.Board
             CancelTargeting();
             _bombArmed = true;
             RefreshShooterVisuals();
+            AttachShooterFuseGlow();
             BombArmedChanged?.Invoke(true);
             return true;
         }
@@ -1360,53 +1476,89 @@ namespace JuiceZuneloCash.Runtime.Board
             }
 
             _bombArmed = false;
+            StopShooterFuseGlow();
             RefreshShooterVisuals();
             BombArmedChanged?.Invoke(false);
         }
 
+        private void AttachShooterFuseGlow()
+        {
+            if (!Application.isPlaying || _vfx == null || _shooterCup == null || _shooterFuseGlow != null)
+            {
+                return;
+            }
+
+            _shooterFuseGlow = _vfx.AttachFuseGlow(_shooterCup.transform);
+        }
+
+        private void StopShooterFuseGlow()
+        {
+            if (_shooterFuseGlow != null && _vfx != null)
+            {
+                _vfx.Stop(_shooterFuseGlow);
+            }
+
+            _shooterFuseGlow = null;
+        }
+
         private BombBehaviour SpawnBomb(Vector2 direction)
         {
-            var gameObject = new GameObject("Bomb");
-            gameObject.transform.SetParent(_root, false);
-            gameObject.transform.position = ShooterPosition + direction * 0.1f;
-            gameObject.AddComponent<Rigidbody2D>();
-            gameObject.AddComponent<CircleCollider2D>();
-
-            var bomb = gameObject.AddComponent<BombBehaviour>();
-            bomb.Setup(this, _art, _physicsMaterial);
-            bomb.Body.velocity = direction * _settings.LaunchSpeed;
-            bomb.Body.WakeUp();
-            _bombs.Add(bomb);
-            return bomb;
+            EnsureSimulation();
+            GlassVec2 originWorld = ToGv(ShooterPosition + direction.normalized * 0.05f);
+            GlassVec2 physPos = _mapping.ToPhysics(originWorld);
+            float speed = GlassTuning.Launch.Speed;
+            int handle = _sim.Launch(17, physPos, new GlassVec2(direction.x * speed, direction.y * speed));
+            return _bombByHandle.TryGetValue(handle, out BombBehaviour bomb) ? bomb : null;
         }
 
-        public static Vector2 ComputeOuterBlastVelocity(Vector2 cupPosition, Vector2 blastCenter, float outerRadius, float blastForce, float mass)
+        // Bomb center anchor used by BombBehaviour blast position; bomb view also uses b.Position so blast and view match.
+        public Vector2 GetSimUnityPosition(int handle, Vector2 fallback)
         {
-            return ComputeOuterBlastVelocity(cupPosition, blastCenter, new Vector2(outerRadius, outerRadius), blastForce, mass);
+            if (_sim != null && _mapping != null && _sim.TryGetBody(handle, out GlassBody b))
+            {
+                GlassVec2 u = _mapping.ToUnity(b.Position);
+                return new Vector2(u.X, u.Y);
+            }
+            return fallback;
         }
 
-        /// <summary>Elliptical outer blast push: semi-axes outerRadii=(outerRx, outerRy), normalized distance 0..1 falloff.</summary>
-        public static Vector2 ComputeOuterBlastVelocity(Vector2 cupPosition, Vector2 blastCenter, Vector2 outerRadii, float blastForce, float mass)
+        public void RemoveBombFromSimulation(int handle)
         {
-            if (outerRadii.x <= 0f || outerRadii.y <= 0f)
+            if (_sim != null && handle > 0 && _sim.TryGetSlot(handle, out _))
             {
-                return Vector2.zero;
+                _sim.RemoveGlass(handle);
             }
+        }
 
-            Vector2 delta = cupPosition - blastCenter;
-            float nx = delta.x / outerRadii.x;
-            float ny = delta.y / outerRadii.y;
-            float normalizedDistance = Mathf.Sqrt(nx * nx + ny * ny);
-            if (normalizedDistance > 1f)
+        private void UpdateBombTouchClear()
+        {
+            if (!_settings.BombStrikeClearOnTouch || _sim == null || _bombs.Count == 0) return;
+
+            for (int b = 0; b < _bombs.Count; b++)
             {
-                return Vector2.zero;
-            }
+                BombBehaviour bomb = _bombs[b];
+                if (bomb == null || bomb.IsExploded || !_sim.TryGetBody(bomb.PhysicsHandle, out GlassBody bb) || bb.Retired) continue;
 
-            float distance = delta.magnitude;
-            Vector2 direction = distance > 0.0001f ? delta / distance : Vector2.up;
-            float falloff = Mathf.Max(0f, 1f - normalizedDistance);
-            float speed = falloff * blastForce / Mathf.Max(0.2f, mass);
-            return direction * speed;
+                GlassVec2 bombFc = bb.FootCenter;
+                _tempHandles.Clear();
+                for (int i = 0; i < _sim.BodyCount; i++)
+                {
+                    GlassBody other = _sim.GetBodyAt(i);
+                    if (other.Retired || other.IsBomb || other.Handle == bb.Handle) continue;
+                    GlassVec2 fc = other.FootCenter;
+                    float dx = fc.X - bombFc.X;
+                    float dy = fc.Y - bombFc.Y;
+                    float reach = bb.RimRadius + other.RimRadius;
+                    if (dx * dx + dy * dy <= reach * reach)
+                    {
+                        _tempHandles.Add(other.Handle);
+                    }
+                }
+                for (int k = 0; k < _tempHandles.Count; k++)
+                {
+                    _sim.RemoveGlass(_tempHandles[k]);
+                }
+            }
         }
 
         private static bool IsInsideEllipse(Vector2 delta, Vector2 radii)
@@ -1421,7 +1573,6 @@ namespace JuiceZuneloCash.Runtime.Board
             return nx * nx + ny * ny <= 1f;
         }
 
-        /// <summary>Explosion ellipse semi-axes: (rx, ry) with ry derived from the explosion_range sprite aspect ratio.</summary>
         public Vector2 GetExplosionRadii(float radius)
         {
             float rx = Mathf.Max(0f, radius);
@@ -1433,86 +1584,74 @@ namespace JuiceZuneloCash.Runtime.Board
             return new Vector2(rx, ry);
         }
 
-        private static float GetCupCollisionRadius(MergeElement cup)
-        {
-            Collider2D collider = cup.Collider;
-            if (collider != null)
-            {
-                Vector2 extents = collider.bounds.extents;
-                return Mathf.Max(extents.x, extents.y);
-            }
-
-            return 0.18f;
-        }
-
-        /// <summary>
-        /// Elliptical blast around <paramref name="position"/> matching explosion_range proportions:
-        /// inner ellipse (semi-axes rx+cupR, ry+cupR) clears cups; remaining cups inside 2x outer ellipse
-        /// receive a radial velocity scaled by normalized elliptical distance and mass.
-        /// </summary>
         public void Explode(Vector2 position, float radius)
         {
-            Physics2D.SyncTransforms();
+            EnsureSimulation();
             Vector2 radii = GetExplosionRadii(radius);
-            Vector2 outerRadii = radii * 2f;
             int destroyed = 0;
             if (_vfx != null)
             {
                 _vfx.PlayBombDust(position, radius);
             }
 
-            for (int i = _elements.Count - 1; i >= 0; i--)
+            GlassVec2 centerPhys = _mapping.ToPhysics(ToGv(position));
+            _tempHandles.Clear();
+            for (int i = 0; i < _sim.BodyCount; i++)
             {
-                MergeElement element = _elements[i];
-                if (element == null || !element.IsAlive)
-                {
-                    continue;
-                }
+                GlassBody body = _sim.GetBodyAt(i);
+                if (body.Retired || body.IsBomb) continue;
 
-                float cupRadius = GetCupCollisionRadius(element);
+                Vector2 viewPosU = GetViewRootUnity(in body);
+                Vector2 delta = new Vector2(viewPosU.x - position.x, viewPosU.y - position.y);
+                float cupRadius = body.RimRadius * _mapping.UnityPerPhysics;
                 Vector2 clearRadii = new Vector2(radii.x + cupRadius, radii.y + cupRadius);
-                Vector2 delta = (Vector2)element.transform.position - position;
                 if (IsInsideEllipse(delta, clearRadii))
                 {
+                    _tempHandles.Add(body.Handle);
                     if (_vfx != null)
                     {
-                        _vfx.PlayHammerHit(element.transform.position, element.Tier);
+                        Vector2 vfxPos = viewPosU;
+                        _vfx.PlayHammerHit(vfxPos, body.Tier);
                     }
-
-                    RemoveElement(element);
-                    destroyed++;
                 }
             }
 
-            for (int i = 0; i < _elements.Count; i++)
+            for (int k = 0; k < _tempHandles.Count; k++)
             {
-                MergeElement element = _elements[i];
-                if (element == null || !element.IsAlive || element.Body == null)
-                {
-                    continue;
-                }
-
-                Vector2 blastVelocity = ComputeOuterBlastVelocity(
-                    element.transform.position, position, outerRadii, _settings.BombBlastForce, element.Body.mass);
-                if (blastVelocity.sqrMagnitude <= 0f)
-                {
-                    continue;
-                }
-
-                element.Body.velocity += blastVelocity;
-                element.Body.WakeUp();
+                RemoveElementByHandle(_tempHandles[k]);
             }
+            destroyed = _tempHandles.Count;
+            _tempHandles.Clear();
+
+            float outerRadiusPhys = Mathf.Max(radii.x, radii.y) * 2f * _mapping.PhysicsPerUnity;
+            float blastForcePhys = _settings.BombBlastForce * _mapping.PhysicsPerUnity;
+            _sim.ApplyRadialImpulse(centerPhys, outerRadiusPhys, blastForcePhys);
 
             if (_explosion != null && _explosion.sprite != null)
             {
-                Vector2 size = _explosion.sprite.bounds.size;
-                _explosion.transform.position = position;
-                _explosion.transform.localScale = new Vector3(
-                    size.x > 0.0001f ? (radii.x * 2f) / size.x : 1f,
-                    size.y > 0.0001f ? (radii.y * 2f) / size.y : 1f,
-                    1f);
+                _explosionTargetRadii = radii;
+                ApplyExplosionRingSize(radii, 0.25f);
+                _explosion.transform.position = new Vector3(position.x, position.y, _explosion.transform.position.z);
+                _explosion.color = Color.white;
                 _explosion.enabled = true;
-                _explosionUntil = Time.time + 0.45f;
+                _explosionStartedAt = Time.unscaledTime;
+                _explosionUntil = _explosionStartedAt + 0.45f;
+            }
+
+            if (_blastGlow != null && _blastGlow.sprite != null)
+            {
+                _blastGlow.transform.position = new Vector3(position.x, position.y, _blastGlow.transform.position.z);
+                _blastGlowRadius = Mathf.Max(radii.x, radii.y);
+                _blastGlowStart = Time.unscaledTime;
+                _blastGlowUntil = _blastGlowStart + 0.38f;
+                _blastGlow.color = new Color(1f, 0.72f, 0.25f, 1f);
+                _blastGlow.enabled = true;
+            }
+
+            if (Application.isPlaying && _camera != null)
+            {
+                _shakeDuration = 0.35f;
+                _shakeUntil = Time.unscaledTime + _shakeDuration;
             }
 
             BombExploded?.Invoke(destroyed);
@@ -1521,11 +1660,11 @@ namespace JuiceZuneloCash.Runtime.Board
         public void NotifyBombGone(BombBehaviour bomb)
         {
             _bombs.Remove(bomb);
+            if (bomb != null) _bombByHandle.Remove(bomb.PhysicsHandle);
         }
 
         // ---- Revive / restart ------------------------------------------------
 
-        /// <summary>复活: removes up to 10 low-tier cups starting from the 警戒线 and resumes play.</summary>
         public int PerformRevive()
         {
             _state = BoardState.Playing;
@@ -1537,7 +1676,6 @@ namespace JuiceZuneloCash.Runtime.Board
                 MergeElement element = _elements[i];
                 if (element != null && element.IsAlive)
                 {
-                    // 警戒线现在是底部虚线：用“距底部虚线的距离”作为 Height 传入，配合 ReviveRule 的降序排序实现从警戒线往里消除
                     infos.Add(new BoardElementInfo(element.GetInstanceID(), element.Tier, FloorWorldY - element.Bottom));
                 }
             }
@@ -1566,41 +1704,40 @@ namespace JuiceZuneloCash.Runtime.Board
             RemoveElement(element);
         }
 
-        /// <summary>重新开始会清除桌面所有元素.</summary>
         public void ClearBoard()
         {
             StopAllCoroutines();
-            for (int i = 0; i < _elements.Count; i++)
+
+            foreach (KeyValuePair<int, MergeElement> kv in _viewsByHandle)
             {
-                if (_elements[i] != null)
-                {
-                    DestroyObject(_elements[i].gameObject);
-                }
+                if (kv.Value != null) DestroyObject(kv.Value.gameObject);
+            }
+            foreach (KeyValuePair<int, BombBehaviour> kv in _bombByHandle)
+            {
+                if (kv.Value != null) DestroyObject(kv.Value.gameObject);
             }
 
-            for (int i = 0; i < _bombs.Count; i++)
-            {
-                if (_bombs[i] != null)
-                {
-                    DestroyObject(_bombs[i].gameObject);
-                }
-            }
-
+            _viewsByHandle.Clear();
+            _bombByHandle.Clear();
             _elements.Clear();
             _bombs.Clear();
             if (_cupLayers != null) _cupLayers.Clear();
-            _mergeQueue.Clear();
-            _mergeScanTimer = 0f;
-            _mergeCooldownUntil = 0f;
+            _fusionEventQueue.Clear();
+            _tempHandles.Clear();
+            if (_sim != null) _sim.Clear();
+            ApplyTableGeometryFromSettings();
+
             _state = BoardState.Playing;
             _inputEnabled = true;
             _aiming = false;
+            _shooterWorldX = -1f;
             ResetFailTimers();
             SetWarningState(FailWarningState.Normal);
             CancelTargeting();
             if (_bombArmed)
             {
                 _bombArmed = false;
+                StopShooterFuseGlow();
                 BombArmedChanged?.Invoke(false);
             }
 
@@ -1613,7 +1750,6 @@ namespace JuiceZuneloCash.Runtime.Board
             Restarted?.Invoke();
         }
 
-        /// <summary>Pauses the simulation and input while a popup is on screen.</summary>
         public void SetPaused(bool paused)
         {
             _inputEnabled = !paused;
@@ -1622,7 +1758,7 @@ namespace JuiceZuneloCash.Runtime.Board
                 _aiming = false;
             }
 
-            Physics2D.simulationMode = paused ? SimulationMode2D.Script : SimulationMode2D.FixedUpdate;
+            if (_sim != null) _sim.Frozen = paused;
             UpdateTargetingPresentation();
         }
 
@@ -1697,7 +1833,6 @@ namespace JuiceZuneloCash.Runtime.Board
                 _floorLine.color = EvaluateFloorLineColor(_warningState, Time.time);
             }
 
-            // Legacy upper fail line stays hidden; bottom dashed line (_floorLine) is the warning/fail line.
             if (_failLine != null)
             {
                 _failLine.enabled = false;
@@ -1705,14 +1840,57 @@ namespace JuiceZuneloCash.Runtime.Board
 
             if (_explosion != null && _explosion.enabled)
             {
+                float p = Mathf.Clamp01((Time.unscaledTime - _explosionStartedAt) / 0.45f);
+                float ringScale = p < 0.35f
+                    ? Mathf.Lerp(0.25f, 1.12f, Mathf.SmoothStep(0f, 1f, p / 0.35f))
+                    : Mathf.Lerp(1.12f, 1f, (p - 0.35f) / 0.65f);
+                ApplyExplosionRingSize(_explosionTargetRadii, ringScale);
                 Color color = _explosion.color;
-                color.a = Mathf.Clamp01((_explosionUntil - Time.unscaledTime) / 0.45f);
+                color.a = Mathf.Clamp01(1f - Mathf.Pow(p, 1.4f));
                 _explosion.color = color;
-                if (Time.unscaledTime >= _explosionUntil)
+                if (p >= 1f || Time.unscaledTime >= _explosionUntil)
                 {
                     _explosion.enabled = false;
+                    color.a = 1f;
+                    _explosion.color = color;
                 }
             }
+
+            if (_blastGlow != null && _blastGlow.enabled)
+            {
+                float p = Mathf.Clamp01((Time.unscaledTime - _blastGlowStart) / 0.38f);
+                Vector2 glowBounds = _blastGlow.sprite != null ? _blastGlow.sprite.bounds.size : Vector2.one;
+                float diameter = _blastGlowRadius * 2f * Mathf.Lerp(0.45f, 2.4f, 1f - Mathf.Pow(1f - p, 3f));
+                float gx = glowBounds.x > 0.0001f ? diameter / glowBounds.x : 1f;
+                float gy = glowBounds.y > 0.0001f ? diameter / glowBounds.y : 1f;
+                _blastGlow.transform.localScale = new Vector3(gx, gy, 1f);
+                Color glowColor = _blastGlow.color;
+                glowColor.a = Mathf.Pow(1f - p, 1.6f);
+                _blastGlow.color = glowColor;
+                if (p >= 1f || Time.unscaledTime >= _blastGlowUntil)
+                {
+                    _blastGlow.enabled = false;
+                }
+            }
+        }
+
+        private void ApplyExplosionRingSize(Vector2 radii, float scaleFactor)
+        {
+            Vector2 size = _explosion.sprite != null ? _explosion.sprite.bounds.size : Vector2.one;
+            _explosion.transform.localScale = new Vector3(
+                size.x > 0.0001f ? (radii.x * 2f * scaleFactor) / size.x : 1f,
+                size.y > 0.0001f ? (radii.y * 2f * scaleFactor) / size.y : 1f,
+                1f);
+        }
+
+        private void OnDisable()
+        {
+            if (_camera != null && _shakeAppliedOffset != Vector3.zero)
+            {
+                _camera.transform.position -= _shakeAppliedOffset;
+                _shakeAppliedOffset = Vector3.zero;
+            }
+            StopShooterFuseGlow();
         }
 
         private void OnDispenserChanged()
@@ -1741,6 +1919,7 @@ namespace JuiceZuneloCash.Runtime.Board
                 float bodyScale = _settings.BombRadius * 2f;
                 float bombLocalScale = bodyScale / bombSize.x;
                 _shooterCup.transform.localScale = new Vector3(bombLocalScale, bombLocalScale, 1f);
+                _shooterCup.transform.position = ShooterPosition;
                 UpdateShooterShadow(bomb, bombLocalScale, true);
                 return;
             }
@@ -1751,7 +1930,6 @@ namespace JuiceZuneloCash.Runtime.Board
             float factor = sprite != null ? _settings.CupScale : 1f;
             _shooterCup.transform.localScale = Vector3.one * factor;
 
-            // 待发杯底边对齐发射锚点 ShooterPosition（与发射后根节点在杯底的杯子一致）
             float pivotOffsetY = sprite != null && sprite.pixelsPerUnit > 0f
                 ? (sprite.pivot.y / sprite.pixelsPerUnit) * factor
                 : 0f;
@@ -1785,9 +1963,234 @@ namespace JuiceZuneloCash.Runtime.Board
             }
             else
             {
-                // 待发杯以 ShooterPosition 为底部锚点，阴影贴近底部锚线
                 _shooterShadow.transform.position = ShooterPosition + new Vector2(0f, 0.02f * factor);
             }
         }
+
+        private void OnDrawGizmos()
+        {
+            if (_settings == null) return;
+            GlassBoardMapping map = _mapping ?? GetBaselineMapping();
+            GetConfiguredPhysicsCorners(out GlassVec2 c0, out GlassVec2 c1, out GlassVec2 c2, out GlassVec2 c3);
+            Vector3 u0 = ToV3(map.ToUnity(c0));
+            Vector3 u1 = ToV3(map.ToUnity(c1));
+            Vector3 u2 = ToV3(map.ToUnity(c2));
+            Vector3 u3 = ToV3(map.ToUnity(c3));
+            Vector3[] pts = { u0, u1, u2, u3 };
+
+            Gizmos.color = Color.green;
+            for (int e = 0; e < 4; e++)
+            {
+                Vector3 a = pts[e];
+                Vector3 b = pts[(e + 1) % 4];
+                Gizmos.DrawLine(a, b);
+                Gizmos.DrawWireSphere(a, 0.08f);
+
+                Vector3 mid = (a + b) * 0.5f;
+                GlassVec2 dir = map.ToUnityDirection(e == 0 ? DefaultInward(c0, c1) : e == 1 ? DefaultInward(c1, c2) : e == 2 ? DefaultInward(c2, c3) : DefaultInward(c3, c0));
+                GlassVec2 dirNorm = dir.Length > 1e-6f ? dir.Normalize() : new GlassVec2(0f, 1f);
+                Gizmos.color = Color.cyan;
+                Gizmos.DrawLine(mid, mid + new Vector3(dirNorm.X, dirNorm.Y, 0f) * 0.4f);
+                Gizmos.color = Color.green;
+            }
+
+            Gizmos.color = Color.yellow;
+            Gizmos.DrawWireSphere(new Vector3(ShooterPosition.x, ShooterPosition.y, 0f), 0.1f);
+
+            Gizmos.color = Color.red;
+            float leftX = BoardSettings.ToWorldX(_settings.TrayLeft);
+            float rightX = BoardSettings.ToWorldX(_settings.TrayRight);
+            Gizmos.DrawLine(new Vector3(leftX, FloorWorldY, 0f), new Vector3(rightX, FloorWorldY, 0f));
+
+            DrawCupCollisionDebugGizmos(map);
+        }
+
+        private void DrawCupCollisionDebugGizmos(GlassBoardMapping map)
+        {
+            if (_sim == null || map == null || _settings == null) return;
+            if (!_debugDrawCupColliders && !_debugDrawContactEllipses) return;
+
+            if (_sim.CollisionMode == GlassCollisionMode.Capsule)
+            {
+                DrawCapsuleModeDebugGizmos(map);
+                return;
+            }
+
+            int n = _sim.BodyCount;
+            float k = map.UnityPerPhysics;
+            if (_debugDrawCupColliders)
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    GlassBody body = _sim.GetBodyAt(i);
+                    if (body.Retired) continue;
+                    GlassVec2 fc = body.FootCenter;
+                    Vector3 fcU = ToV3(map.ToUnity(fc));
+                    if (_debugDrawFootprintMarkers)
+                    {
+                        const float arm = 0.04f;
+                        Gizmos.color = Color.cyan;
+                        Gizmos.DrawLine(fcU + new Vector3(-arm, 0f, 0f), fcU + new Vector3(arm, 0f, 0f));
+                        Gizmos.DrawLine(fcU + new Vector3(0f, -arm, 0f), fcU + new Vector3(0f, arm, 0f));
+                        float bottomYU = map.ToUnity(new GlassVec2(0f, body.BottomEdgeY)).Y;
+                        float halfW = 0.5f * Mathf.Max(0.05f, 2f * body.PackDepth * k);
+                        Gizmos.color = new Color(1f, 0.55f, 0.05f);
+                        Gizmos.DrawLine(new Vector3(fcU.x - halfW, bottomYU, 0f), new Vector3(fcU.x + halfW, bottomYU, 0f));
+                    }
+                    Gizmos.color = Color.green;
+                    DrawPhysicsEllipseLoop(map, fc, body.RimRadius + _sim.Table.EdgeRim(in body, 1), body.RimRadius + _sim.Table.EdgeRim(in body, 1), 32);
+                    Gizmos.color = new Color(0.45f, 0.8f, 1f);
+                    DrawPhysicsEllipseLoop(map, fc, body.BodyRadius, body.BodyRadius, 32);
+                }
+            }
+
+            if (_debugDrawContactEllipses)
+            {
+                float fuseGap = _sim.EffectiveFuseGap;
+                for (int i = 0; i < n; i++)
+                {
+                    GlassBody a = _sim.GetBodyAt(i);
+                    if (a.Retired) continue;
+                    for (int j = i + 1; j < n; j++)
+                    {
+                        GlassBody b = _sim.GetBodyAt(j);
+                        if (b.Retired) continue;
+                        if (_sim.ProvablyApart(i, j, fuseGap + 0.3f)) continue;
+
+                        PairFootprint fp = PairShape.Compute(in a, in b);
+                        Gizmos.color = new Color(1f, 0.85f, 0.1f);
+                        DrawPairFootprintEllipse(map, in a, in fp, 0f);
+                        Gizmos.color = new Color(1f, 0.3f, 0.8f);
+                        DrawPairFootprintEllipse(map, in a, in fp, fuseGap);
+                    }
+                }
+            }
+        }
+
+        private static void DrawPairFootprintEllipse(GlassBoardMapping map, in GlassBody a, in PairFootprint fp, float expandSemiAxes)
+        {
+            const int segments = 48;
+            GlassVec2 prevPhys = GlassBoardRules.EvaluateCollisionEllipsePoint(a.FootCenter, in fp, expandSemiAxes, 0f);
+            Vector3 prev = ToV3(map.ToUnity(prevPhys));
+            for (int s = 1; s <= segments; s++)
+            {
+                float theta = (s * Mathf.PI * 2f) / segments;
+                GlassVec2 phys = GlassBoardRules.EvaluateCollisionEllipsePoint(a.FootCenter, in fp, expandSemiAxes, theta);
+                Vector3 next = ToV3(map.ToUnity(phys));
+                Gizmos.DrawLine(prev, next);
+                prev = next;
+            }
+        }
+
+        private void DrawCapsuleModeDebugGizmos(GlassBoardMapping map)
+        {
+            GlassSimulation sim = _sim;
+            float k = map.UnityPerPhysics;
+            float fuseGapPhys = sim.EffectiveFuseGap;
+
+            for (int i = 0; i < sim.BodyCount; i++)
+            {
+                GlassBody b = sim.GetBodyAt(i);
+                if (b.Retired) continue;
+
+                sim.GetCapsuleGeometry(in b, out GlassVec2 center, out GlassVec2 segHalf, out float r);
+
+                if (_debugDrawCupColliders)
+                {
+                    // Exact kernel capsule outline (bright green).
+                    Gizmos.color = new Color(0.2f, 1f, 0.35f);
+                    DrawCapsuleOutlineGizmo(map, center, segHalf.X, segHalf.Y, r);
+
+                    if (_debugDrawFootprintMarkers)
+                    {
+                        Vector3 centerU = ToV3(map.ToUnity(center));
+                        const float arm = 0.04f;
+                        Gizmos.color = Color.cyan;
+                        Gizmos.DrawLine(centerU + new Vector3(-arm, 0f, 0f), centerU + new Vector3(arm, 0f, 0f));
+                        Gizmos.DrawLine(centerU + new Vector3(0f, -arm, 0f), centerU + new Vector3(0f, arm, 0f));
+
+                        float bottomYU = map.ToUnity(new GlassVec2(0f, sim.GetBottomEdgeY(in b))).Y;
+                        float halfW = 0.5f * Mathf.Max(0.05f, 2f * (r + Mathf.Abs(segHalf.X)) * k);
+                        Gizmos.color = new Color(1f, 0.55f, 0.05f);
+                        Gizmos.DrawLine(new Vector3(centerU.x - halfW, bottomYU, 0f), new Vector3(centerU.x + halfW, bottomYU, 0f));
+
+                        // Thin grey tick showing body.Position (view root anchor) vs CapsuleCenter.
+                        float rootYU = map.ToUnity(b.Position).Y;
+                        Gizmos.color = new Color(0.6f, 0.6f, 0.6f);
+                        Gizmos.DrawLine(new Vector3(centerU.x - halfW * 0.5f, rootYU, 0f), new Vector3(centerU.x + halfW * 0.5f, rootYU, 0f));
+                    }
+                }
+
+                if (_debugDrawContactEllipses)
+                {
+                    // Exact isometric expansion of a capsule for gap <= fuseGap: radius + fuseGap, segment unchanged.
+                    Gizmos.color = new Color(1f, 0.3f, 0.8f);
+                    DrawCapsuleOutlineGizmo(map, center, segHalf.X, segHalf.Y, r + fuseGapPhys);
+                }
+            }
+        }
+
+        private static void DrawCapsuleOutlineGizmo(GlassBoardMapping map, GlassVec2 center, float segX, float segY, float r)
+        {
+            GlassVec2 seg = new GlassVec2(segX, segY);
+            GlassVec2 axis = seg.Length > 1e-5f ? seg.Normalize() : new GlassVec2(1f, 0f);
+            GlassVec2 perp = new GlassVec2(-axis.Y, axis.X);
+            float radius = Mathf.Max(0.001f, r);
+            GlassVec2 a = center - seg;
+            GlassVec2 b = center + seg;
+
+            Gizmos.DrawLine(ToV3(map.ToUnity(a + perp * radius)), ToV3(map.ToUnity(b + perp * radius)));
+
+            Vector3 prev = ToV3(map.ToUnity(b + perp * radius));
+            for (int i = 1; i <= 16; i++)
+            {
+                float phi = (Mathf.PI * 0.5f) - (i * Mathf.PI / 16f);
+                GlassVec2 p = b + (axis * Mathf.Cos(phi) + perp * Mathf.Sin(phi)) * radius;
+                Vector3 next = ToV3(map.ToUnity(p));
+                Gizmos.DrawLine(prev, next);
+                prev = next;
+            }
+
+            Gizmos.DrawLine(ToV3(map.ToUnity(b - perp * radius)), ToV3(map.ToUnity(a - perp * radius)));
+
+            prev = ToV3(map.ToUnity(a - perp * radius));
+            for (int i = 1; i <= 16; i++)
+            {
+                float phi = (-Mathf.PI * 0.5f) - (i * Mathf.PI / 16f);
+                GlassVec2 p = a + (axis * Mathf.Cos(phi) + perp * Mathf.Sin(phi)) * radius;
+                Vector3 next = ToV3(map.ToUnity(p));
+                Gizmos.DrawLine(prev, next);
+                prev = next;
+            }
+        }
+
+        private static void DrawPhysicsEllipseLoop(GlassBoardMapping map, GlassVec2 centerPhys, float aPhys, float bPhys, int segments)
+        {
+            Vector3 centerU = ToV3(map.ToUnity(centerPhys));
+            Vector3 prev = centerU + new Vector3(aPhys * map.UnityPerPhysics, 0f, 0f);
+            for (int s = 1; s <= segments; s++)
+            {
+                float theta = (s * Mathf.PI * 2f) / segments;
+                float xPhys = aPhys * Mathf.Cos(theta);
+                float yPhys = bPhys * Mathf.Sin(theta);
+                GlassVec2 dirU = map.ToUnityDirection(new GlassVec2(xPhys, yPhys));
+                Vector3 next = new Vector3(centerU.x + dirU.X, centerU.y + dirU.Y, 0f);
+                Gizmos.DrawLine(prev, next);
+                prev = next;
+            }
+        }
+
+        private static GlassVec2 DefaultInward(GlassVec2 a, GlassVec2 b)
+        {
+            // EdgeDir = normalize(b - a); InwardNormal = (dir.Y, -dir.X) (unit dir, scale irrelevant before normalize).
+            GlassVec2 dir = (b - a).Normalize();
+            return new GlassVec2(dir.Y, -dir.X);
+        }
+
+        private static Vector3 ToV3(GlassVec2 v) => new Vector3(v.X, v.Y, 0f);
+
+        private static GlassVec2 ToGv(Vector2 v) => new GlassVec2(v.x, v.y);
+
+        private static Vector2 ToVec(GlassVec2 v) => new Vector2(v.X, v.Y);
     }
 }

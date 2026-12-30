@@ -14,12 +14,18 @@ namespace JuiceZuneloCash.Runtime.UI
     /// </summary>
     public sealed class DebugPanel : UiView
     {
+        private const float MergeOneButtonY = 50f;
+        private const float ButtonsGroupOffsetY = 58f;
+        private const float ExpandedPanelHeight = 595f;
+
         [SerializeField] private Button _toggle;
         [SerializeField] private RectTransform _panel;
         [SerializeField] private Button[] _buttons;
+        [SerializeField] private Button _mergeOneButton;
 
         private GameUI _ui;
         private Text _adFailLabel;
+        private bool _mergeOneLayoutApplied;
 
         public bool IsOpen => _panel != null && _panel.gameObject.activeSelf;
 
@@ -28,12 +34,14 @@ namespace JuiceZuneloCash.Runtime.UI
             _toggle = Find<Button>("DebugToggle");
             _panel = Find<RectTransform>("Panel");
             _buttons = FindAll<Button>("Panel/Buttons");
+            _mergeOneButton = Find<Button>("Panel/MergeOneButton");
         }
 
         /// <summary>Wires the buttons to the controller; safe to call again after a session restart.</summary>
         public void Bind(GameUI ui)
         {
             EnsureCollected();
+            EnsureMergeOneButton();
             _ui = ui;
 #if !UNITY_EDITOR && !DEVELOPMENT_BUILD
             _toggle.gameObject.SetActive(false);
@@ -54,6 +62,70 @@ namespace JuiceZuneloCash.Runtime.UI
             Bind(6, CompleteReview);
             Bind(7, ConfirmResetSave);
             Bind(8, Close);
+
+            if (_mergeOneButton != null)
+            {
+                _mergeOneButton.onClick.RemoveAllListeners();
+                _mergeOneButton.onClick.AddListener(AddOneMerge);
+            }
+        }
+
+        /// <summary>
+        /// 老版本预制体里没有独立的 +1 按钮时，克隆 +100 按钮补到 Panel 顶部，不依赖修改磁盘上的 prefab。
+        /// 放在 Panel/Buttons 之外，保持原有按钮索引不变。
+        /// </summary>
+        private void EnsureMergeOneButton()
+        {
+            if (_panel == null)
+            {
+                return;
+            }
+
+            Transform buttonsGroup = _panel.Find("Buttons");
+            if (_mergeOneButton == null && _buttons != null && _buttons.Length > 1 && _buttons[1] != null)
+            {
+                GameObject clone = Instantiate(_buttons[1].gameObject, _panel, false);
+                clone.name = "MergeOneButton";
+                _mergeOneButton = clone.GetComponent<Button>();
+                Text label = clone.GetComponentInChildren<Text>(true);
+                if (label != null)
+                {
+                    label.text = "+1 merge";
+                }
+            }
+
+            if (_mergeOneLayoutApplied)
+            {
+                return;
+            }
+
+            _mergeOneLayoutApplied = true;
+            Vector2 panelSize = _panel.sizeDelta;
+            if (panelSize.y < ExpandedPanelHeight)
+            {
+                _panel.sizeDelta = new Vector2(panelSize.x, ExpandedPanelHeight);
+            }
+
+            if (buttonsGroup is RectTransform groupRect && groupRect.anchoredPosition.y > -ButtonsGroupOffsetY + 0.01f)
+            {
+                groupRect.anchoredPosition = new Vector2(groupRect.anchoredPosition.x, groupRect.anchoredPosition.y - ButtonsGroupOffsetY);
+            }
+
+            if (_mergeOneButton != null)
+            {
+                RectTransform rect = _mergeOneButton.GetComponent<RectTransform>();
+                rect.anchorMin = rect.anchorMax = new Vector2(0f, 1f);
+                rect.pivot = new Vector2(0f, 1f);
+                rect.sizeDelta = new Vector2(312f, 46f);
+                rect.anchoredPosition = new Vector2(24f, -MergeOneButtonY);
+                Image image = _mergeOneButton.GetComponent<Image>();
+                if (image != null)
+                {
+                    image.color = new Color(0.2f, 0.48f, 0.34f, 1f);
+                }
+
+                _mergeOneButton.transform.SetAsFirstSibling();
+            }
         }
 
         private void Bind(int index, Action onClick)
@@ -100,6 +172,17 @@ namespace JuiceZuneloCash.Runtime.UI
             {
                 _adFailLabel.text = "Ad fail chance: " + (ads.RewardedFailChance > 0f ? "100%" : "0%");
             }
+        }
+
+        private void AddOneMerge()
+        {
+            if (_ui == null)
+            {
+                return;
+            }
+
+            _ui.Session.OnMerge(5);
+            _ui.Toast("+1 merge (Lv " + _ui.Session.Levels.Level + ")");
         }
 
         private void AddMerges()

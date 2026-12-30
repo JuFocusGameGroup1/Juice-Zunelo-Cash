@@ -36,7 +36,8 @@ namespace JuiceZuneloCash.Core.Configuration
                 20, 25, 30, 40, 50, 60, 80, 100,
             };
 
-            // §三（二）表3 升级合成次数要求
+            // §三（二）表3 升级合成次数要求: each value is the merges needed from the previous level
+            // to this one; the "10及以上" row (40) applies to level 10 and every level after it.
             config.Level.Thresholds = new List<LevelThresholdRow>
             {
                 new LevelThresholdRow(1, 0),
@@ -50,8 +51,6 @@ namespace JuiceZuneloCash.Core.Configuration
                 new LevelThresholdRow(9, 30),
                 new LevelThresholdRow(10, 40),
             };
-            // "10及以上" — see LevelConfig.MergesPerLevelBeyondLast.
-            config.Level.MergesPerLevelBeyondLast = 40;
 
             // §三（二）表4 升级奖励规则
             config.Level.RewardRules = new List<LevelRewardRule>
@@ -89,7 +88,6 @@ namespace JuiceZuneloCash.Core.Configuration
             config.Withdraw.LevelRequirement.FirstWithdrawalTable = BuildFirstWithdrawalTable();
             config.Withdraw.LevelRequirement.SubsequentWithdrawalTable = BuildSubsequentWithdrawalTable();
             config.Withdraw.LevelRequirement.FirstWithdrawalTargetLevel = 8;
-            config.Withdraw.LevelRequirement.AdditionalLevelsPerWithdrawal = 50;
 
             config.Withdraw.Eligibility.TargetMinutes = 60;
             config.Withdraw.Eligibility.Bands = new List<TimeBand>

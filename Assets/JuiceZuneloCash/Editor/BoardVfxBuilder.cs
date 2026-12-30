@@ -13,6 +13,10 @@ namespace JuiceZuneloCash.EditorTools
         public const string HammerHitPath = PrefabFolder + "/HammerHit.prefab";
         public const string BombDustPath = PrefabFolder + "/BombDust.prefab";
         public const string FuseGlowPath = PrefabFolder + "/BombFuseGlow.prefab";
+        public const string MergeBurstPath = PrefabFolder + "/MergeBurst.prefab";
+
+        private const string ReverseTextureSourceDir =
+            "/Users/yangyuzhe/Github/Reverse/Juice/_work/out/avd/vfx_1.3.8/textures/";
 
         [MenuItem("Juice Zunelo Cash/Rebuild Board VFX", false, 12)]
         public static void Rebuild()
@@ -21,7 +25,7 @@ namespace JuiceZuneloCash.EditorTools
             ConfigureBoard("Assets/JuiceZuneloCash/ABResources/Board/Board.prefab");
             ConfigureBoard("Assets/JuiceZuneloCash/ABResources/UI/GameBoot.prefab");
             AssetDatabase.Refresh();
-            Debug.Log("[BoardVfxBuilder] Rebuilt HammerHit, BombDust and BombFuseGlow; configured Board and GameBoot.");
+            Debug.Log("[BoardVfxBuilder] Rebuilt HammerHit, BombDust, BombFuseGlow and MergeBurst; configured Board and GameBoot.");
         }
 
         public static void RebuildEffectAssets()
@@ -29,6 +33,8 @@ namespace JuiceZuneloCash.EditorTools
             EnsureFolder(TextureFolder);
             EnsureFolder(PrefabFolder);
             EnsureFolder(MaterialFolder);
+            CopyReverseTexture("ring_resources_830.png", "Ring.png");
+            CopyReverseTexture("QO_sparkle3_resources_754.png", "Sparkle3.png");
             ConfigureTextures();
             AssetDatabase.Refresh();
 
@@ -37,11 +43,29 @@ namespace JuiceZuneloCash.EditorTools
             Material splash = CreateMaterial("SplashAlpha", "Splash3x3", false);
             Material droplet = CreateMaterial("DropletAlpha", "Droplet", false);
             Material fire = CreateMaterial("FireAdditive", "Fire2x2", true);
+            Material ring = CreateMaterial("RingAdditive", "Ring", true);
+            Material sparkle = CreateMaterial("SparkleAdditive", "Sparkle3", true);
 
             SaveEffect(BuildHammerHit(glow, cloud, splash, droplet), HammerHitPath);
             SaveEffect(BuildBombDust(cloud, droplet), BombDustPath);
             SaveEffect(BuildFuseGlow(fire, glow), FuseGlowPath);
+            SaveEffect(BuildMergeBurst(ring, sparkle, cloud, splash, glow, droplet), MergeBurstPath);
             AssetDatabase.SaveAssets();
+        }
+
+        private static void CopyReverseTexture(string sourceFileName, string targetFileName)
+        {
+            string sourcePath = ReverseTextureSourceDir + sourceFileName;
+            string targetPath = System.IO.Path.Combine(TextureFolder, targetFileName);
+            if (System.IO.File.Exists(sourcePath))
+            {
+                System.IO.File.Copy(sourcePath, targetPath, true);
+                AssetDatabase.ImportAsset(targetPath, ImportAssetOptions.ForceSynchronousImport);
+            }
+            else if (!System.IO.File.Exists(targetPath))
+            {
+                throw new System.IO.FileNotFoundException("Merge VFX texture source missing and target absent", sourcePath);
+            }
         }
 
         public static void Configure(BoardController board)
@@ -60,15 +84,18 @@ namespace JuiceZuneloCash.EditorTools
             BoardVfxEffect hammerHit = AssetDatabase.LoadAssetAtPath<BoardVfxEffect>(HammerHitPath);
             BoardVfxEffect bombDust = AssetDatabase.LoadAssetAtPath<BoardVfxEffect>(BombDustPath);
             BoardVfxEffect fuseGlow = AssetDatabase.LoadAssetAtPath<BoardVfxEffect>(FuseGlowPath);
-            if (hammerHit == null || bombDust == null || fuseGlow == null)
+            BoardVfxEffect mergeBurst = AssetDatabase.LoadAssetAtPath<BoardVfxEffect>(MergeBurstPath);
+            if (hammerHit == null || bombDust == null || fuseGlow == null || mergeBurst == null)
             {
                 RebuildEffectAssets();
                 hammerHit = AssetDatabase.LoadAssetAtPath<BoardVfxEffect>(HammerHitPath);
                 bombDust = AssetDatabase.LoadAssetAtPath<BoardVfxEffect>(BombDustPath);
                 fuseGlow = AssetDatabase.LoadAssetAtPath<BoardVfxEffect>(FuseGlowPath);
+                mergeBurst = AssetDatabase.LoadAssetAtPath<BoardVfxEffect>(MergeBurstPath);
             }
 
-            vfx.Configure(hammerHit, bombDust, fuseGlow);
+            vfx.Configure(hammerHit, bombDust, fuseGlow, mergeBurst);
+            EditorUtility.SetDirty(vfx);
             var serializedBoard = new SerializedObject(board);
             serializedBoard.FindProperty("_vfx").objectReferenceValue = vfx;
             serializedBoard.ApplyModifiedPropertiesWithoutUndo();
@@ -101,7 +128,7 @@ namespace JuiceZuneloCash.EditorTools
 
         private static void ConfigureTextures()
         {
-            foreach (string name in new[] { "Glow", "Cloud2x2", "Splash3x3", "Droplet", "Fire2x2" })
+            foreach (string name in new[] { "Glow", "Cloud2x2", "Splash3x3", "Droplet", "Fire2x2", "Ring", "Sparkle3" })
             {
                 string path = TextureFolder + "/" + name + ".png";
                 AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
@@ -282,6 +309,71 @@ namespace JuiceZuneloCash.EditorTools
             return root;
         }
 
+        private static GameObject BuildMergeBurst(Material ringMat, Material sparkleMat, Material cloud, Material splash,
+            Material glow, Material droplet)
+        {
+            var root = new GameObject("MergeBurst");
+
+            ParticleSystem ring = CreateParticle("Ring", root.transform, ringMat, 0.4f, 0f, 2.5f, 1, 0f, false);
+            SetSize(ring, 1f, new[] { new Keyframe(0f, 0f), new Keyframe(1f, 1f) });
+            SetFade(ring, new GradientAlphaKey(1f, 0f), new GradientAlphaKey(0f, 1f));
+
+            ParticleSystem sparkles = CreateParticle("Sparkles", root.transform, sparkleMat, 1f, 6f, 0.3f, 35, 0f, false);
+            ParticleSystem.MainModule sparkleMain = sparkles.main;
+            sparkleMain.startLifetime = new ParticleSystem.MinMaxCurve(0.6f, 1f);
+            sparkleMain.startSpeed = new ParticleSystem.MinMaxCurve(2f, 6f);
+            sparkleMain.startSize = new ParticleSystem.MinMaxCurve(0.2f, 0.4f);
+            sparkleMain.gravityModifier = -0.1f;
+            SetCircle(sparkles, 0.25f);
+            SetSize(sparkles, 1f, new[] { new Keyframe(0f, 1f), new Keyframe(1f, 0f) });
+            SetFade(sparkles, new GradientAlphaKey(1f, 0f), new GradientAlphaKey(1f, 0.83f), new GradientAlphaKey(0f, 1f));
+            SetDampen(sparkles, 0.1f);
+
+            ParticleSystem clouds = CreateParticle("Cloud", root.transform, cloud, 0.5f, 4f, 2f, 4, 0f, false);
+            ParticleSystem.MainModule cloudMain = clouds.main;
+            cloudMain.startColor = new Color(1f, 1f, 1f, 0.294f);
+            cloudMain.gravityModifier = -0.3f;
+            cloudMain.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+            SetCircle(clouds, 0.2f);
+            SetFade(clouds, new GradientAlphaKey(0f, 0f), new GradientAlphaKey(0.928f, 0.078f), new GradientAlphaKey(0f, 1f));
+            SetFlipbook(clouds, 2, false);
+            SetDampen(clouds, 0.1f);
+
+            ParticleSystem splashes = CreateParticle("Splash", root.transform, splash, 0.4f, 0.1f, 3f, 3, 0f, false);
+            ParticleSystem.MainModule splashMain = splashes.main;
+            splashMain.startLifetime = new ParticleSystem.MinMaxCurve(0.25f, 0.4f);
+            splashMain.startSize = new ParticleSystem.MinMaxCurve(2.75f, 3f);
+            SetCircle(splashes, 0.01f);
+            SetSize(splashes, 1f, new[] { new Keyframe(0f, 0.4752f), new Keyframe(1f, 1f) });
+            SetDampen(splashes, 0.09f);
+            SetFlipbook(splashes, 3, true);
+            ParticleSystemRenderer splashRenderer = splashes.GetComponent<ParticleSystemRenderer>();
+            splashRenderer.renderMode = ParticleSystemRenderMode.Stretch;
+            splashRenderer.lengthScale = 1.25f;
+            splashRenderer.velocityScale = 1f;
+
+            ParticleSystem flash = CreateParticle("Glow", root.transform, glow, 0.3f, 0f, 4f, 1, 0f, false);
+            SetSize(flash, 1f, new[] { new Keyframe(0f, 1f), new Keyframe(1f, 0.6923f) });
+            SetFade(flash, new GradientAlphaKey(1f, 0f), new GradientAlphaKey(0f, 1f));
+
+            ParticleSystem droplets = CreateParticle("Droplets", root.transform, droplet, 0.5f, 20f, 0.15f, 13, 0f, false);
+            ParticleSystem.MainModule dropletMain = droplets.main;
+            dropletMain.startLifetime = 0.5f;
+            dropletMain.startSpeed = new ParticleSystem.MinMaxCurve(9f, 20f);
+            dropletMain.startRotation = new ParticleSystem.MinMaxCurve(-Mathf.PI * 2f, Mathf.PI * 2f);
+            dropletMain.gravityModifier = 1f;
+            SetCircle(droplets, 0.05f);
+            SetSize(droplets, 1f, new[] { new Keyframe(0f, 1f), new Keyframe(1f, 0f) });
+            SetDampen(droplets, 0.15f);
+            ParticleSystemRenderer dropletRenderer = droplets.GetComponent<ParticleSystemRenderer>();
+            dropletRenderer.renderMode = ParticleSystemRenderMode.Stretch;
+            dropletRenderer.lengthScale = 1f;
+            dropletRenderer.velocityScale = 0.01f;
+
+            FinishEffect(root, 1.1f, 1f, new[] { true, false, false, true, false, true });
+            return root;
+        }
+
         private static ParticleSystem CreateParticle(string name, Transform parent, Material material, float lifetime,
             float speed, float size, int burst, float rate, bool looping)
         {
@@ -394,10 +486,10 @@ namespace JuiceZuneloCash.EditorTools
             sheet.cycleCount = 1;
         }
 
-        private static void FinishEffect(GameObject root, float duration, float maximumLifetime)
+        private static void FinishEffect(GameObject root, float duration, float maximumLifetime, bool[] tintMask = null)
         {
             BoardVfxEffect effect = root.AddComponent<BoardVfxEffect>();
-            effect.Configure(root.GetComponentsInChildren<ParticleSystem>(true), duration, maximumLifetime);
+            effect.Configure(root.GetComponentsInChildren<ParticleSystem>(true), duration, maximumLifetime, tintMask);
         }
 
         private static void SaveEffect(GameObject root, string path)

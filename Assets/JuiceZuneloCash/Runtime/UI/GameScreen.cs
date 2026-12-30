@@ -323,12 +323,35 @@ namespace JuiceZuneloCash.Runtime.UI
             if (_cashText != null) _cashText.text = WithdrawCopy.FormatCash(session.Wallet.Balance);
         }
 
+        public Text CashLabel => _cashText;
+
+        public Image LevelProgressImage => _levelFill;
+
+        /// <summary>顶部现金栏的图标位置，钞票飞行动画的落点。</summary>
+        public RectTransform CashTarget
+        {
+            get
+            {
+                Transform cashRoot = transform.Find("Cash");
+                if (cashRoot != null)
+                {
+                    Transform icon = cashRoot.Find("Icon");
+                    if (icon is RectTransform iconRt)
+                    {
+                        return iconRt;
+                    }
+                    return (RectTransform)cashRoot;
+                }
+                return _cashText != null ? _cashText.rectTransform : (RectTransform)transform;
+            }
+        }
+
         public void RefreshLevel(GameSession session)
         {
             LevelDisplayInfo display = session.GetLevelDisplay();
-            if (_levelFill != null) _levelFill.fillAmount = (float)display.ProgressToNextLevel;
-            if (_levelText != null) _levelText.text = "Level " + display.PlayerLevel;
-            if (_levelBadgeText.Length > 1 && _levelBadgeText[1] != null) _levelBadgeText[1].text = display.PlayerLevel.ToString();
+            if (_levelFill != null) _levelFill.fillAmount = (float)display.BigLevelProgress;
+            if (_levelText != null) _levelText.text = "Level " + display.Level;
+            if (_levelBadgeText.Length > 1 && _levelBadgeText[1] != null) _levelBadgeText[1].text = display.Level.ToString();
             if (_levelTargetText.Length > 1 && _levelTargetText[1] != null) _levelTargetText[1].text = display.TargetLevel.ToString();
         }
 
@@ -453,7 +476,7 @@ namespace JuiceZuneloCash.Runtime.UI
                 if (_itemCounts[i] != null) _itemCounts[i].gameObject.SetActive(!empty);
                 if (_itemAdds[i] != null) _itemAdds[i].gameObject.SetActive(empty);
                 if (_itemCountTexts[i] != null) _itemCountTexts[i].text = count.ToString();
-                if (_itemIcons[i] != null) _itemIcons[i].color = new Color(1f, 1f, 1f, empty ? 0.5f : 1f);
+                if (_itemIcons[i] != null) _itemIcons[i].color = Color.white;
             }
         }
 
@@ -607,12 +630,9 @@ namespace JuiceZuneloCash.Runtime.UI
             SetBubbleAlpha(_fade);
         }
 
+        /// <summary>普通 toast 提醒已按反馈隐藏，只保留锤子/升级蒙层上的提示（ShowTargetingHint）。</summary>
         public void Toast(string message)
         {
-            SetBubbleText(message ?? string.Empty);
-            _toastUntil = Time.unscaledTime + ToastSeconds;
-            _fade = 1f;
-            SetBubbleAlpha(1f);
         }
 
         /// <summary>Standing hint in the bubble while an item waits for a target (教学 mockups); null or empty hides it.</summary>

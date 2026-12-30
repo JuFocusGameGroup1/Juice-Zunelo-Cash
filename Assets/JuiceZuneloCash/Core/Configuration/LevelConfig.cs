@@ -6,17 +6,20 @@ namespace JuiceZuneloCash.Core.Configuration
     [Serializable]
     public sealed class LevelThresholdRow
     {
+        /// <summary>Reached level this row describes (合成次数要求是升到该级所需的次数).</summary>
         public int Level;
-        public int MergesRequired;
+
+        /// <summary>Merges required to go from Level - 1 to Level (从上一级升到本级所需次数).</summary>
+        public int MergesFromPreviousLevel;
 
         public LevelThresholdRow()
         {
         }
 
-        public LevelThresholdRow(int level, int mergesRequired)
+        public LevelThresholdRow(int level, int mergesFromPreviousLevel)
         {
             Level = level;
-            MergesRequired = mergesRequired;
+            MergesFromPreviousLevel = mergesFromPreviousLevel;
         }
     }
 
@@ -45,17 +48,12 @@ namespace JuiceZuneloCash.Core.Configuration
     public sealed class LevelConfig
     {
         /// <summary>
-        /// 升级门槛, one row per documented level. The doc repeats 25 for levels 6 and 7 and 30 for
-        /// levels 8 and 9, so a single merge can grant two levels; <see cref="Progression.LevelProgress"/>
-        /// reports every level gained in order.
+        /// 升级门槛, one row per documented level. Values are merges from the previous level to this
+        /// level (e.g. 25 for level 6 and 25 for level 7 means 25 merges each step). The last row
+        /// ("10及以上: 40") also supplies the per-level cost for every level past it; cumulative
+        /// thresholds are summed by <see cref="Progression.LevelProgress"/>.
         /// </summary>
         public List<LevelThresholdRow> Thresholds = new List<LevelThresholdRow>();
-
-        /// <summary>
-        /// Merges needed for each level past the last row ("10及以上: 40"). Not spelled out in the doc;
-        /// later withdrawals need player levels above 10, so the curve has to continue somehow.
-        /// </summary>
-        public int MergesPerLevelBeyondLast;
 
         /// <summary>升级奖励规则, sorted by MinLevel.</summary>
         public List<LevelRewardRule> RewardRules = new List<LevelRewardRule>();

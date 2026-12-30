@@ -60,7 +60,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!4 &5197159255331528258
 Transform:
   m_ObjectHideFlags: 0
@@ -175,31 +175,30 @@ MonoBehaviour:
     FailLineY: 355
     WallTop: 150
     BottomWallY: 890
+    UseCustomTableCorners: 1
+    TableFarLeft: {x: 71.659424, y: 339.199}
+    TableFarRight: {x: 463.60126, y: 337.62253}
+    TableNearRight: {x: 533.2666, y: 892.0649}
+    TableNearLeft: {x: 0.6814003, y: 889.26337}
     ShooterX: 272
     ShooterY: 826
-    CupScale: 0.85
-    ColliderWidthRatio: 0.9
-    CapsuleAspect: 1.4
-    CapsuleHeightRatio: 0.92
-    LaunchSpeed: 15
+    CupScale: 1
     AimLineWidth: 0.04
+    CapsuleColliderScale: 1
+    CapsuleFuseGap: 0.03
+    MergeVfxScale: 1.4
+    LandingSpeedCap: 12
+    LandingBounce: 0.05
+    LandingGrip: 0.1
+    RicochetKeepHeadOn: 0.6
+    RicochetKeepGlancing: 0.9
+    MaxSideRailRicochets: 4
     RestrictLaunchArea: 1
     LaunchAreaHorizontalPadding: 0.1
     LaunchAreaVerticalPadding: 0.1
-    Gravity: 0
-    MaxAimAngle: 50
     LaunchCooldown: 0.25
-    SlideDrag: 3
-    SlideDecayBase: 0.15
-    RestSpeed: 0.05
     RequireSettleToPush: 1
     MaxPushTravelTime: 1
-    MergeOnlyAtCell: 0
-    CellMergeReach: 0.6
-    MergeInertiaSpeed: 0.5
-    MergeGap: 0.035
-    MergeScanInterval: 0.05
-    MergeCooldown: 0
     StableSpeed: 0.15
     WarningDistance: 0.9
     AlertOnDelay: 0.25
@@ -215,12 +214,11 @@ MonoBehaviour:
     BombExplosionRadius: 0.85
     BombBlastForce: 4.5
     ReviveRemovalStagger: 0.06
-    ElementBounciness: 0.02
-    ElementFriction: 0.4
-    WallFriction: 0.17
   _cupPrefab: {fileID: 3513177438872919537, guid: 92e352078ee54420294556cd5719905f, type: 3}
   _vfx: {fileID: 6063088190444779585}
-  _cellWall: {fileID: 8560890756871097600}
+  _debugDrawCupColliders: 0
+  _debugDrawContactEllipses: 0
+  _debugDrawFootprintMarkers: 1
 --- !u!114 &6063088190444779585
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -236,6 +234,7 @@ MonoBehaviour:
   _hammerHitPrefab: {fileID: 6291664316687356931, guid: 4101f4bfa30434b969b28e8e5962af45, type: 3}
   _bombDustPrefab: {fileID: 2997055524054669453, guid: ab09c3f0691604b5a8520da1c9dbfcfe, type: 3}
   _fuseGlowPrefab: {fileID: 3715615391586710426, guid: 740bc8a1228e04f34ac393095220acbf, type: 3}
+  _mergeBurstPrefab: {fileID: 4727697736832810487, guid: 7e23dbc6c6986494289a3db65cd95d1e, type: 3}
 --- !u!1 &3669091270810457294
 GameObject:
   m_ObjectHideFlags: 0
@@ -336,7 +335,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!4 &1853242956019499484
 Transform:
   m_ObjectHideFlags: 0
@@ -581,7 +580,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!4 &1176304408472924464
 Transform:
   m_ObjectHideFlags: 0
@@ -658,7 +657,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!4 &4797873762890553681
 Transform:
   m_ObjectHideFlags: 0
@@ -735,7 +734,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!4 &1597090161128480132
 Transform:
   m_ObjectHideFlags: 0

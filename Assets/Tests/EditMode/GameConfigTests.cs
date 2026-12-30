@@ -42,7 +42,7 @@ namespace JuiceZuneloCash.Tests
             for (int i = 0; i < expected.Length; i++)
             {
                 Assert.AreEqual(i + 1, _config.Level.Thresholds[i].Level);
-                Assert.AreEqual(expected[i], _config.Level.Thresholds[i].MergesRequired, "level " + (i + 1));
+                Assert.AreEqual(expected[i], _config.Level.Thresholds[i].MergesFromPreviousLevel, "level " + (i + 1));
             }
         }
 
@@ -102,7 +102,6 @@ namespace JuiceZuneloCash.Tests
             }
 
             Assert.AreEqual(8, _config.Withdraw.LevelRequirement.FirstWithdrawalTargetLevel);
-            Assert.AreEqual(50, _config.Withdraw.LevelRequirement.AdditionalLevelsPerWithdrawal);
         }
 
         [Test]

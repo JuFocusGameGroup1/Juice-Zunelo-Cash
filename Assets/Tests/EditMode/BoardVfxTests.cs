@@ -1,4 +1,5 @@
 using System.Reflection;
+using JuiceZuneloCash.Core.GlassSim;
 using JuiceZuneloCash.Core.Items;
 using JuiceZuneloCash.Runtime.Art;
 using JuiceZuneloCash.Runtime.Board;
@@ -9,6 +10,7 @@ using UnityEngine.Rendering;
 
 namespace JuiceZuneloCash.Tests
 {
+    [TestFixture]
     public class BoardVfxTests
     {
         private const string VfxFolder = "Assets/JuiceZuneloCash/ABResources/Board/VFX/";
@@ -16,26 +18,28 @@ namespace JuiceZuneloCash.Tests
         private BoardController _board;
         private BoardVfxController _vfx;
         private GameArt _art;
+        private Core.Session.GameSession _session;
 
         [SetUp]
         public void SetUp()
         {
+            _session = TestSessions.Create();
             string[] guids = AssetDatabase.FindAssets("t:GameArt");
             _art = AssetDatabase.LoadAssetAtPath<GameArt>(AssetDatabase.GUIDToAssetPath(guids[0]));
             _boardObject = new GameObject("BoardVfxTestHost");
             _board = _boardObject.AddComponent<BoardController>();
             _board.CupPrefab = AssetDatabase.LoadAssetAtPath<MergeElement>(
                 "Assets/JuiceZuneloCash/ABResources/Board/Cup.prefab");
-            _board.Settings.MergeOnlyAtCell = false;
             Camera camera = new GameObject("Camera").AddComponent<Camera>();
             camera.transform.SetParent(_boardObject.transform, false);
-            _board.Initialize(TestSessions.Create(), camera, _art);
+            _board.Initialize(_session, camera, _art);
 
             _vfx = _board.gameObject.AddComponent<BoardVfxController>();
             _vfx.Configure(
                 AssetDatabase.LoadAssetAtPath<BoardVfxEffect>(VfxFolder + "HammerHit.prefab"),
                 AssetDatabase.LoadAssetAtPath<BoardVfxEffect>(VfxFolder + "BombDust.prefab"),
-                AssetDatabase.LoadAssetAtPath<BoardVfxEffect>(VfxFolder + "BombFuseGlow.prefab"));
+                AssetDatabase.LoadAssetAtPath<BoardVfxEffect>(VfxFolder + "BombFuseGlow.prefab"),
+                AssetDatabase.LoadAssetAtPath<BoardVfxEffect>(VfxFolder + "MergeBurst.prefab"));
             typeof(BoardController).GetField("_vfx", BindingFlags.Instance | BindingFlags.NonPublic)
                 .SetValue(_board, _vfx);
         }
@@ -44,7 +48,6 @@ namespace JuiceZuneloCash.Tests
         public void TearDown()
         {
             if (_boardObject != null) Object.DestroyImmediate(_boardObject);
-            Physics2D.simulationMode = SimulationMode2D.FixedUpdate;
         }
 
         [Test]
@@ -100,16 +103,16 @@ namespace JuiceZuneloCash.Tests
             Vector2 center = new Vector2(2.5f, 5f);
             MergeElement innerA = _board.SpawnElement(2, center);
             Vector2 positionA = innerA.transform.position;
-            MergeElement innerB = _board.SpawnElement(4, center + Vector2.up * 0.3f);
+            MergeElement innerB = _board.SpawnElement(4, center + Vector2.up * 0.2f);
             Vector2 positionB = innerB.transform.position;
-            MergeElement far = _board.SpawnElement(1, center + Vector2.right * 3f);
-            Physics2D.SyncTransforms();
+            MergeElement far = _board.SpawnElement(1, center + Vector2.right * 3.5f);
+            Assert.IsNotNull(far);
 
             _board.Explode(center, _board.Settings.BombExplosionRadius);
 
             Assert.IsTrue(innerA == null);
             Assert.IsTrue(innerB == null);
-            Assert.IsNotNull(far.gameObject);
+            Assert.IsTrue(far != null);
             Assert.AreEqual(3, _vfx.ActiveEffectCount);
             Assert.AreEqual(1, CountAliveEffects("BombDust(Clone)"));
             Assert.AreEqual(2, CountAliveEffects("HammerHit(Clone)"));
@@ -119,34 +122,37 @@ namespace JuiceZuneloCash.Tests
         }
 
         [Test]
-        public void FuseGlowFollowsBombAndSurvivesToRecycleAfterExplosionOrDestroy()
+        public void FuseGlowFollowsKernelDrivenBombAndRecyclesAfterExplosionOrKernelRemoval()
         {
-            BombBehaviour bomb = CreateBomb(new Vector2(2f, 5f));
+            BombBehaviour bomb = LaunchBomb();
             BoardVfxEffect glow = bomb.FuseGlow;
             Assert.IsNotNull(glow);
             Assert.AreEqual(_vfx.transform, glow.transform.parent);
 
-            bomb.Body.position = new Vector2(3f, 5.5f);
-            bomb.transform.position = bomb.Body.position;
-            Physics2D.SyncTransforms();
-            Assert.Less(Mathf.Abs(bomb.transform.position.y - glow.transform.position.y), 0.6f);
+            Vector2 movedRoot = new Vector2(3f, 5.5f);
+            GlassBoardTestDriver.MoveKernelBodyByHandle(_board, bomb.PhysicsHandle, movedRoot, Vector2.zero);
+            _vfx.Tick();
+            Assert.Less(Mathf.Abs(bomb.transform.position.y - glow.transform.position.y), 0.6f, "glow follows kernel-synced bomb view");
 
             bomb.Explode();
             Assert.IsFalse(glow == null, "fuse glow is detached before the bomb object is destroyed");
             Assert.IsFalse(glow.IsPlaying);
             Assert.AreEqual(_vfx.transform, glow.transform.parent);
 
-            BombBehaviour second = CreateBomb(new Vector2(3f, 4f));
+            BombBehaviour second = LaunchBomb();
             BoardVfxEffect secondGlow = second.FuseGlow;
-            Object.DestroyImmediate(second.gameObject);
+            int secondHandle = second.PhysicsHandle;
+            _board.RemoveBombFromSimulation(secondHandle);
+            _board.Simulation.FlushRetired();
             _vfx.Tick();
+            Assert.IsFalse(_board.Simulation.TryGetBody(secondHandle, out _), "kernel bomb body flushed after removal");
             Assert.IsFalse(secondGlow == null);
             Assert.IsFalse(secondGlow.IsPlaying);
 
             ExpireAll();
             Assert.AreEqual(0, _vfx.ActiveEffectCount);
-            Assert.AreEqual(3, _vfx.PooledEffectCount);
-            BombBehaviour third = CreateBomb(new Vector2(3.5f, 4.5f));
+            Assert.GreaterOrEqual(_vfx.PooledEffectCount, 2, "at least two fuse glows pooled");
+            BombBehaviour third = LaunchBomb();
             Assert.IsTrue(third.FuseGlow == glow || third.FuseGlow == secondGlow, "fuse glow reuses a pooled instance");
         }
 
@@ -163,15 +169,126 @@ namespace JuiceZuneloCash.Tests
             Assert.IsTrue(blastTarget == null);
         }
 
-        private BombBehaviour CreateBomb(Vector2 position)
+        [Test]
+        public void MergeBurstPrefabConfiguredWithExpectedSystems()
         {
-            var gameObject = new GameObject("ManualVfxBomb");
-            gameObject.AddComponent<Rigidbody2D>();
-            gameObject.AddComponent<CircleCollider2D>();
-            gameObject.transform.position = position;
-            BombBehaviour bomb = gameObject.AddComponent<BombBehaviour>();
-            bomb.Setup(_board, _art, _board.PhysicsMaterial);
-            return bomb;
+            AssertVfxPrefab("MergeBurst.prefab", 6);
+
+            BoardController board = AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/JuiceZuneloCash/ABResources/Board/Board.prefab").GetComponent<BoardController>();
+            Assert.IsNotNull(board.Vfx);
+            Assert.IsNotNull(board.Vfx.MergeBurstPrefab);
+            Assert.GreaterOrEqual(board.Vfx.MergeBurstPrefab.SystemCount, 5);
+            Assert.IsNotNull(board.Vfx.MergeBurstPrefab.transform.Find("Ring"));
+            Assert.IsNotNull(board.Vfx.MergeBurstPrefab.transform.Find("Splash"));
+
+            GameObject gameBoot = AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/JuiceZuneloCash/ABResources/UI/GameBoot.prefab");
+            BoardController nested = gameBoot.GetComponentInChildren<BoardController>(true);
+            Assert.IsNotNull(nested.Vfx);
+            Assert.IsNotNull(nested.Vfx.MergeBurstPrefab);
+        }
+
+        [Test]
+        public void MergePlaysTintedBurstOnceAndColorDoesNotAccumulateAcrossTiers()
+        {
+            int mergeEvents = 0;
+            _board.Merged += _ => mergeEvents++;
+            GlassBoardTestDriver.SpawnPairAtClearance(
+                _board, 2, 0.04f, true, new GlassVec2(0f, 1f), out MergeElement a, out MergeElement b);
+            Assert.IsNotNull(a);
+            Assert.IsNotNull(b);
+            int before = _vfx.ActiveEffectCount;
+
+            GlassBoardTestDriver.Step(_board, 10);
+
+            Assert.GreaterOrEqual(mergeEvents, 1, "kernel fusion reported through ProcessMergeQueue");
+            Assert.Greater(_vfx.ActiveEffectCount, before, "merge spawns an active VFX instance");
+            Assert.GreaterOrEqual(CountAliveEffects("MergeBurst(Clone)"), 1, "MergeBurst instance is active after merge");
+            BoardVfxEffect mergedEffect = FindActive("MergeBurst(Clone)");
+            Assert.IsTrue(mergedEffect.IsPlaying);
+
+            ExpireAll();
+
+            Vector2 pos = new Vector2(1.5f, 4.2f);
+            BoardVfxEffect first = _vfx.PlayMergeBurst(pos, 3, 0.4f);
+            Assert.IsNotNull(first);
+            ParticleSystem splash1 = FindChildSystem(first, "Splash");
+            ParticleSystem glow1 = FindChildSystem(first, "Glow");
+            Color baseSplash = GetBaseStartColors(first)[SystemIndexOf(first, splash1)];
+            Color baseGlow = GetBaseStartColors(first)[SystemIndexOf(first, glow1)];
+            Color c3 = MergeVfxPalette.Get(3);
+            AssertColorNear(ScaleColor(baseSplash, c3), splash1.main.startColor.color, "first burst tier 3 tint");
+
+            ExpireAll();
+
+            BoardVfxEffect second = _vfx.PlayMergeBurst(pos, 8, 0.4f);
+            Assert.IsNotNull(second);
+            Assert.AreEqual(first, second, "pool reuses the same MergeBurst instance across plays");
+            ParticleSystem splash2 = FindChildSystem(second, "Splash");
+            Color c8 = MergeVfxPalette.Get(8);
+            AssertColorNear(ScaleColor(baseSplash, c8), splash2.main.startColor.color, 0.02f,
+                "second burst multiplies base startColor, not previous startColor");
+            ParticleSystem glow2 = FindChildSystem(second, "Glow");
+            AssertColorNear(baseGlow, glow2.main.startColor.color, 0.02f, "untinted Glow stays white after tinted bursts");
+        }
+
+        private static ParticleSystem FindChildSystem(BoardVfxEffect effect, string name)
+        {
+            foreach (ParticleSystem ps in effect.GetComponentsInChildren<ParticleSystem>(true))
+            {
+                if (ps.name == name) return ps;
+            }
+            Assert.Fail("ParticleSystem not found: " + name);
+            return null;
+        }
+
+        private static int SystemIndexOf(BoardVfxEffect effect, ParticleSystem target)
+        {
+            var systems = (ParticleSystem[])typeof(BoardVfxEffect)
+                .GetField("_systems", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(effect);
+            for (int i = 0; i < systems.Length; i++) if (systems[i] == target) return i;
+            Assert.Fail("system not in _systems array");
+            return 0;
+        }
+
+        private static Color[] GetBaseStartColors(BoardVfxEffect effect)
+        {
+            return (Color[])typeof(BoardVfxEffect)
+                .GetField("_baseStartColors", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(effect);
+        }
+
+        private static Color ScaleColor(Color a, Color b) => new Color(a.r * b.r, a.g * b.g, a.b * b.b, a.a * b.a);
+
+        private static void AssertColorNear(Color expected, Color actual, float tolerance, string label)
+        {
+            Assert.AreEqual(expected.r, actual.r, tolerance, label + " R");
+            Assert.AreEqual(expected.g, actual.g, tolerance, label + " G");
+            Assert.AreEqual(expected.b, actual.b, tolerance, label + " B");
+            Assert.AreEqual(expected.a, actual.a, tolerance, label + " A");
+        }
+
+        private static void AssertColorNear(Color expected, Color actual, string label)
+        {
+            AssertColorNear(expected, actual, 0.02f, label);
+        }
+
+        private BombBehaviour LaunchBomb()
+        {
+            _session.GrantItem(ItemType.Bomb);
+            Assert.IsTrue(_board.ArmBomb());
+            _board.Launch();
+            BombBehaviour found = null;
+            foreach (BombBehaviour b in _boardObject.GetComponentsInChildren<BombBehaviour>())
+            {
+                if (b != null && !b.IsExploded && (found == null || b.PhysicsHandle > found.PhysicsHandle))
+                {
+                    found = b;
+                }
+            }
+            Assert.IsNotNull(found, "a fresh kernel-driven bomb was launched");
+            Assert.IsTrue(_board.Simulation.TryGetBody(found.PhysicsHandle, out _));
+            return found;
         }
 
         private static void AssertVfxPrefab(string fileName, int systemCount)

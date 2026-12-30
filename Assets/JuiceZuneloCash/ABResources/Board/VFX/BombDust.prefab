@@ -4948,6 +4948,10 @@ MonoBehaviour:
   - {fileID: 5720048782867100838}
   _duration: 1.15
   _maximumLifetime: 1
+  _baseStartColors:
+  - {r: 0.36, g: 0.36, b: 0.355, a: 1}
+  - {r: 0.36, g: 0.36, b: 0.355, a: 0.471}
+  _tintMask: 0101
 --- !u!1 &8680703493534280670
 GameObject:
   m_ObjectHideFlags: 0

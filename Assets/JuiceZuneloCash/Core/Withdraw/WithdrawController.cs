@@ -23,19 +23,28 @@ namespace JuiceZuneloCash.Core.Withdraw
             _clock = clock;
             _bands = new List<TimeBand>(config.Eligibility.Bands);
             _bands.Sort((a, b) => a.ProgressFrom.CompareTo(b.ProgressFrom));
-            TargetLevel = config.LevelRequirement.FirstWithdrawalTargetLevel;
+            LevelStageStartActualLevel = 1;
+            LevelStageStartBigLevel = 1;
             RemainingIdentityAmount = config.Identity.TargetAmount;
         }
 
         public WithdrawStage Stage { get; private set; } = WithdrawStage.LevelRequirement;
 
-        /// <summary>首次提现使用表1，非首次使用表2.</summary>
+        /// <summary>首次提现用表1，非首次（提交过一次提审后）用表2.</summary>
         public bool IsFirstWithdrawal { get; private set; } = true;
 
         public int CompletedWithdrawals { get; private set; }
 
-        /// <summary>Player level the current withdrawal cycle is waiting for.</summary>
-        public int TargetLevel { get; private set; }
+        /// <summary>本轮等级要求开始时的真实实际等级（非首次表2从这里起算再升 145 级）.</summary>
+        public int LevelStageStartActualLevel { get; private set; }
+
+        /// <summary>本轮表2开始时的显示大等级，表2从这里继续累加、不滑落.</summary>
+        public int LevelStageStartBigLevel { get; private set; }
+
+        /// <summary>目标显示大等级：首次为 8，非首次为当前大等级累加表2的 40 档（如 8 → 48）.</summary>
+        public int TargetLevel => IsFirstWithdrawal
+            ? _config.LevelRequirement.FirstWithdrawalTargetLevel
+            : LevelStageStartBigLevel + _config.LevelRequirement.SubsequentWithdrawalTable.Count;
 
         /// <summary>Real seconds of online play banked during 阶段二.</summary>
         public double RealSecondsAccumulated { get; private set; }
@@ -64,7 +73,25 @@ namespace JuiceZuneloCash.Core.Withdraw
 
         // ---- 阶段一: 等级要求 ------------------------------------------------
 
-        public bool IsLevelRequirementMet => _playerLevel >= TargetLevel;
+        public bool IsLevelRequirementMet
+        {
+            get
+            {
+                LevelRequirementStageConfig levelConfig = _config.LevelRequirement;
+                if (IsFirstWithdrawal)
+                {
+                    List<WithdrawLevelRow> table = levelConfig.FirstWithdrawalTable;
+                    int targetActual = table.Count > 0
+                        ? table[table.Count - 1].ActualLevel
+                        : levelConfig.FirstWithdrawalTargetLevel;
+                    return _playerLevel >= targetActual;
+                }
+
+                List<WithdrawLevelRow> subsequent = levelConfig.SubsequentWithdrawalTable;
+                int gainRequired = subsequent.Count > 0 ? subsequent[subsequent.Count - 1].ActualLevel : 0;
+                return _playerLevel - LevelStageStartActualLevel >= gainRequired;
+            }
+        }
 
         public void NotifyPlayerLevel(int level)
         {
@@ -264,7 +291,10 @@ namespace JuiceZuneloCash.Core.Withdraw
 
         // ---- 阶段四: 提取审核 ------------------------------------------------
 
-        /// <summary>Submits the withdrawal once identity is verified and locks the stage to Review.</summary>
+        /// <summary>
+        /// 提交提现: 历史新增一条提取中记录，主线立即从升级要求重新开始（下一轮用表2），
+        /// 后台 7 天审核倒计时独立进行，不阻塞玩家继续玩。
+        /// </summary>
         public ReviewEntry SubmitForReview(double amount)
         {
             if (Stage != WithdrawStage.IdentityVerification || !IsIdentityMet || amount <= 0)
@@ -273,8 +303,16 @@ namespace JuiceZuneloCash.Core.Withdraw
             }
 
             WithdrawStage from = Stage;
-            Stage = WithdrawStage.Review;
+            int completedTargetBigLevel = TargetLevel;
             ReviewEntry entry = AddEntry(amount);
+
+            IsFirstWithdrawal = false;
+            LevelStageStartBigLevel = completedTargetBigLevel;
+            LevelStageStartActualLevel = _playerLevel;
+            Stage = WithdrawStage.LevelRequirement;
+            RealSecondsAccumulated = 0;
+            RemainingIdentityAmount = IdentityTarget;
+
             RaiseStageChanged(from);
             ReviewSubmitted?.Invoke(entry);
             return entry;
@@ -326,8 +364,7 @@ namespace JuiceZuneloCash.Core.Withdraw
         /// </summary>
         public bool CanResubmit(string entryId)
         {
-            return Stage == WithdrawStage.Review
-                   && TryGetEntry(entryId, out ReviewEntry entry)
+            return TryGetEntry(entryId, out ReviewEntry entry)
                    && entry.Status == ReviewStatus.Failed
                    && !HasExtractingEntry();
         }
@@ -360,28 +397,26 @@ namespace JuiceZuneloCash.Core.Withdraw
         }
 
         /// <summary>
-        /// Marks a review as paid out and restarts the flow from 阶段一 with the non-first
-        /// requirement (+50 levels). The documented flow never reaches this on its own.
+        /// 服务端审核成功回调: 把对应记录标记为已支付。下一轮等级要求早在提审时已切到表2，
+        /// 这里不重复重置进度。原文流程本身不会自动走到这里。
         /// </summary>
         public bool CompleteReview(string entryId)
         {
-            if (Stage != WithdrawStage.Review
-                || !TryGetEntry(entryId, out ReviewEntry entry)
-                || entry.Status != ReviewStatus.Extracting)
+            if (!TryGetEntry(entryId, out ReviewEntry entry) || entry.Status != ReviewStatus.Extracting)
             {
                 return false;
             }
 
             entry.Complete(_clock.UtcNow);
             CompletedWithdrawals++;
-            IsFirstWithdrawal = false;
-            TargetLevel += _config.LevelRequirement.AdditionalLevelsPerWithdrawal;
+            if (Stage == WithdrawStage.Review)
+            {
+                WithdrawStage from = Stage;
+                Stage = WithdrawStage.LevelRequirement;
+                RaiseStageChanged(from);
+            }
 
-            WithdrawStage from = Stage;
-            Stage = WithdrawStage.LevelRequirement;
-            RealSecondsAccumulated = 0;
-            RemainingIdentityAmount = IdentityTarget;
-            RaiseStageChanged(from);
+            ProgressChanged?.Invoke();
             ReviewCompleted?.Invoke(entry);
             return true;
         }
@@ -441,7 +476,8 @@ namespace JuiceZuneloCash.Core.Withdraw
             WithdrawStage stage,
             bool isFirstWithdrawal,
             int completedWithdrawals,
-            int targetLevel,
+            int levelStageStartActualLevel,
+            int levelStageStartBigLevel,
             double realSecondsAccumulated,
             double remainingIdentityAmount,
             WithdrawMethod method,
@@ -450,7 +486,8 @@ namespace JuiceZuneloCash.Core.Withdraw
             Stage = stage;
             IsFirstWithdrawal = isFirstWithdrawal;
             CompletedWithdrawals = completedWithdrawals;
-            TargetLevel = targetLevel;
+            LevelStageStartActualLevel = levelStageStartActualLevel > 0 ? levelStageStartActualLevel : 1;
+            LevelStageStartBigLevel = levelStageStartBigLevel > 0 ? levelStageStartBigLevel : 1;
             RealSecondsAccumulated = realSecondsAccumulated;
             RemainingIdentityAmount = remainingIdentityAmount;
             Method = (method ?? new WithdrawMethod()).Clone();

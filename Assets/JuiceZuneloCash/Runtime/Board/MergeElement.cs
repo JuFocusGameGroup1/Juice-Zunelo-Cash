@@ -6,7 +6,7 @@ using UnityEngine;
 namespace JuiceZuneloCash.Runtime.Board
 {
     /// <summary>
-    /// Physics shape of one cup, mirroring the hand-authored CapsuleCollider2D on the child Collider node.
+    /// Capsule dimensions from the child Collider node, used only as visual layout baseline (collider disabled).
     /// </summary>
     public struct CupShape
     {
@@ -17,31 +17,34 @@ namespace JuiceZuneloCash.Runtime.Board
     }
 
     /// <summary>
-    /// One juice cup on the top-down table: a gravity-free dynamic body pushed by impacts that slows
-    /// via the board's fixed-step exponential decay and merges with same-tier contacts.
+    /// View of one juice cup driven by the GlassSimulation kernel: visuals (sprite/shadow/tier) and
+    /// bottom-anchored Growth scale. Rigidbody2D and all Collider2D are disabled at runtime.
     /// </summary>
     [RequireComponent(typeof(Rigidbody2D))]
     public sealed class MergeElement : MonoBehaviour
     {
+        public int PhysicsHandle { get; set; }
+
         public int Tier { get; private set; }
 
-        /// <summary>Set the moment a merge pair is accepted, so the cup cannot pair up twice.</summary>
         public bool IsMerging { get; private set; }
 
         public bool IsAlive => !IsMerging && gameObject.activeInHierarchy;
 
+        /// <summary>Baseline capsule dimensions kept only for layout reference; collider stays disabled under GlassSim.</summary>
         public CupShape Shape { get; private set; }
 
-        /// <summary>Top of the capsule collider in world units, compared against the 警戒线.</summary>
-        public float Top => _collider != null ? _collider.bounds.max.y : transform.position.y;
+        public Vector3 BaseScale => _baseScale;
 
-        public float Bottom => _collider != null ? _collider.bounds.min.y : transform.position.y;
+        public float Top => _renderer != null ? _renderer.bounds.max.y : transform.position.y;
 
+        public float Bottom => transform.position.y;
+
+        /// <summary>Non-simulated Rigidbody2D retained on prefab; never driven by physics (exposed for disabled-state checks).</summary>
         public Rigidbody2D Body { get; private set; }
 
+        /// <summary>Child capsule used for visual baseline fitting; always disabled at runtime.</summary>
         public CapsuleCollider2D Capsule => FindOrCreateCapsuleCollider();
-
-        public Collider2D Collider => _collider != null ? _collider : Capsule;
 
         /// <summary>The cup's SpriteRenderer (on the child Visual). Sorting order is driven by CupLayerManager.</summary>
         public SpriteRenderer Renderer
@@ -72,10 +75,8 @@ namespace JuiceZuneloCash.Runtime.Board
 
         private static int _nextMoveOrder;
 
-        private BoardController _board;
         private SpriteRenderer _renderer;
         private SpriteRenderer _shadow;
-        private Collider2D _collider;
         private Vector3 _baseScale = Vector3.one;
         private float _launchedAt = -1000f;
         private Vector2 _refSpriteSize;
@@ -91,14 +92,46 @@ namespace JuiceZuneloCash.Runtime.Board
 
         public void Setup(BoardController board, int tier, GameArt art)
         {
-            _board = board;
-            Body = GetComponent<Rigidbody2D>();
-            if (Body != null) Body.drag = 0f;
+            DisablePhysicsSimulation();
             _renderer = FindVisualRenderer();
             _shadow = FindOrCreateShadowRenderer();
             _baseScale = transform.localScale;
             CaptureBaselines(FindOrCreateCapsuleCollider());
             ApplyTier(tier, art);
+        }
+
+        public void DisablePhysicsSimulation()
+        {
+            Body = GetComponent<Rigidbody2D>();
+            if (Body != null)
+            {
+                Body.velocity = Vector2.zero;
+                Body.angularVelocity = 0f;
+                Body.drag = 0f;
+                Body.gravityScale = 0f;
+                Body.simulated = false;
+            }
+
+            foreach (Collider2D c in GetComponentsInChildren<Collider2D>(true))
+            {
+                c.enabled = false;
+            }
+        }
+
+        public void ApplyViewTransform(Vector2 worldPosition, float growth)
+        {
+            Vector3 current = transform.position;
+            Vector3 targetPos = new Vector3(worldPosition.x, worldPosition.y, current.z);
+            if (current != targetPos)
+            {
+                transform.position = targetPos;
+            }
+
+            Vector3 targetScale = new Vector3(_baseScale.x * growth, _baseScale.y * growth, _baseScale.z * growth);
+            if (transform.localScale != targetScale)
+            {
+                transform.localScale = targetScale;
+            }
         }
 
         /// <summary>
@@ -130,18 +163,7 @@ namespace JuiceZuneloCash.Runtime.Board
                 CaptureBaselines(capsule);
             }
 
-            foreach (Collider2D rootCollider in GetComponents<Collider2D>())
-            {
-                rootCollider.enabled = false;
-            }
-
-            capsule.enabled = true;
-            _collider = capsule;
-            if (_board != null && _board.PhysicsMaterial != null)
-            {
-                _collider.sharedMaterial = _board.PhysicsMaterial;
-            }
-
+            DisablePhysicsSimulation();
             if (shadow != null)
             {
                 Sprite shadowSprite = art != null ? art.Get(GameArt.CupShadow) : null;
@@ -316,39 +338,5 @@ namespace JuiceZuneloCash.Runtime.Board
             IsMerging = true;
         }
 
-        public void CompleteMergeUpgrade()
-        {
-            IsMerging = false;
-            MoveOrder = ++_nextMoveOrder;
-        }
-
-        private void OnCollisionEnter2D(Collision2D collision)
-        {
-            if (IsMerging || _board == null)
-            {
-                return;
-            }
-
-            Collider2D otherCollider = collision.collider;
-            if (otherCollider == null)
-            {
-                return;
-            }
-
-            // Contact with the Cell target wall never merges with the wall itself; merges are
-            // handled between cups at the Cell position by BoardController.
-            if (_board.IsCellWall(otherCollider))
-            {
-                return;
-            }
-
-            MergeElement other = otherCollider.GetComponentInParent<MergeElement>();
-            if (other == null || other.IsMerging)
-            {
-                return;
-            }
-
-            _board.NotifyCupTouch(this, other);
-        }
     }
 }

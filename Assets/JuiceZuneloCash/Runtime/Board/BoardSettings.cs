@@ -38,35 +38,93 @@ namespace JuiceZuneloCash.Runtime.Board
         /// <summary>Solid bottom rail below the shooter spot so pushed cups stay on the table.</summary>
         public float BottomWallY = 890f;
 
-        /// <summary>Shooter spot on the table (design px from top); cup centre sits at this point.</summary>
+        [Header("Physics Table Corners (GlassSim 物理边界四角，设计像素)")]
+        /// <summary>关闭时使用原生默认物理梯形（不影响现状）；开启后 _sim.Table 使用下面四个设计像素角换算出的物理四角。</summary>
+        [Tooltip("关闭=使用默认物理边界；开启=使用下方自定义四角（Scene 视图拖四角手柄也会自动开启）。拖拽只改物理边界，不改变坐标映射 k/offset。")]
+        public bool UseCustomTableCorners = false;
+
+        /// <summary>
+        /// 四个角均为设计像素（540×1080 画板，左上角为原点，y 向下，与 ToWorldX/ToWorldY 同一坐标系）。
+        /// 顺序严格对应 TableGeometry：farLeft → farRight → nearRight → nearLeft（0 远左、1 远右、2 近右、3 近左），
+        /// 不能交换顺序，否则边方向与 InwardNormal 会反转朝桌外。
+        /// </summary>
+        [Tooltip("设计像素角（左上角原点）。顺序：远左(farLeft)，对应物理边 0→1 起点。")]
+        public Vector2 TableFarLeft = new Vector2(84.4f, 328.8f);
+        [Tooltip("设计像素角。顺序：远右(farRight)，对应物理边 0→1 终点、边 1→2 起点。")]
+        public Vector2 TableFarRight = new Vector2(455.6f, 331.2f);
+        [Tooltip("设计像素角。顺序：近右(nearRight)，对应物理边 1→2 终点、边 2→3 起点（注意不是近左）。")]
+        public Vector2 TableNearRight = new Vector2(539.9f, 890.7f);
+        [Tooltip("设计像素角。顺序：近左(nearLeft)，对应物理边 2→3 终点、边 3→0 起点。")]
+        public Vector2 TableNearLeft = new Vector2(0.7f, 889.3f);
+
+        /// <summary>Default shooter X (design px); slides left/right during play and resets on ClearBoard.</summary>
         public float ShooterX = 272f;
+        /// <summary>Fixed shooter row (design px from top); launch direction is always straight up.</summary>
         public float ShooterY = 826f;
 
         // ---- Cups --------------------------------------------------------------
         [Header("Cups (杯子碰撞与缩放)")]
-        /// <summary>Uniform scale applied to every cup (sprite and collider). 1 = design size.</summary>
-        public float CupScale = 0.85f;
+        /// <summary>Scale of the pending cup on the shooter (and its shadow). 1 matches the spawned cup size.</summary>
+        public float CupScale = 1f;
 
-        /// <summary>Collider width relative to the slice width.</summary>
-        public float ColliderWidthRatio = 0.9f;
-
-        /// <summary>Cups taller than this (height / width) get a capsule instead of a circle.</summary>
-        public float CapsuleAspect = 1.4f;
-
-        /// <summary>Capsule height relative to the slice height.</summary>
-        public float CapsuleHeightRatio = 0.92f;
-
-        // ---- Push (top-down billiard slide, no gravity) ----------------------
         [Header("Launch (发射初速度)")]
-        /// <summary>Initial slide speed given to a pushed cup (or bomb) in world units per second.</summary>
-        [Min(0f)]
-        [Tooltip("杯子发射时的初始速度（单位：世界单位/秒），玩家推杯发射与炸弹发射都读取此值；数值越大初始冲力越强、滑得越快。")]
-        public float LaunchSpeed = 14f;
-
         /// <summary>瞄准线宽度（世界单位），长度由瞄准距离决定。</summary>
         [Min(0.005f)]
         [Tooltip("瞄准线宽度（世界单位，0.04 对应 4 个设计像素），瞄准线长度根据前方碰撞距离自动计算。")]
         public float AimLineWidth = 0.04f;
+
+        [Header("Collision Mode (碰撞模式)")]
+        [Tooltip("关闭=Juice 原版椭圆足印碰撞 PairFootprint（默认，最接近原版摩擦/碰撞方向）；开启=与 Cup.prefab 一致的胶囊碰撞（Capsule）。")]
+        public bool UseCapsuleCollision = false;
+
+        [Header("Capsule Physics (与 Cup.prefab 胶囊一致的物理碰撞)")]
+        [Min(0.05f)]
+        [Tooltip("胶囊碰撞缩放：1.0 = 与 Cup.prefab 胶囊完全一致（按档位贴图比例 FitCapsuleToSprite 后的尺寸），>1 放大、<1 缩小；同时缩放中心偏移与半径/半长。仅在开启 UseCapsuleCollision（胶囊碰撞模式）时生效。")]
+        public float CapsuleColliderScale = 1f;
+
+        [Min(0f)]
+        [Tooltip("胶囊融合触发间隙（Unity 世界单位，0.03 ≈ 3 设计像素）：两胶囊外轮廓间隙 ≤ 此值即可融合。换算成物理单位传给内核 FuseGapOverride。仅在开启 UseCapsuleCollision（胶囊碰撞模式）时生效；关闭时恢复 Juice 原生 FuseGap=0.1。")]
+        public float CapsuleFuseGap = 0.03f;
+
+        [Min(0.1f)]
+        [Tooltip("合成粒子特效大小倍率，Juice 原值 1.4；播放时会乘坐标映射 k（UnityPerPhysics）换算成 Unity 世界尺度。")]
+        public float MergeVfxScale = 1.4f;
+
+        [Header("Bounce / Impact (弹力与冲击)")]
+        [Min(0f)]
+        [Tooltip("落地/飞行碰撞冲击限速（物理单位/s），Juice 原值 16，推荐默认 12 更收敛：非融合碰撞瞬间把接近法向速度压到不超过此值。调小减少猛撞冲击力，0 = 关闭限速。")]
+        public float LandingSpeedCap = 12f;
+
+        [Range(0f, 1f)]
+        [Tooltip("落地/飞行碰撞弹性系数，Juice 原值 0.25，推荐默认 0.05（接近 0 但更收敛）：仅在轮廓重叠且限速后冲击速度超过 0.9756 时产生分离回弹。0 = 完全不弹。")]
+        public float LandingBounce = 0.05f;
+
+        [Min(0f)]
+        [Tooltip("落地/飞行非融合接触的切向摩擦系数，Juice 原值 0.1（普通桌面接触仍用 Grip 0.15）。")]
+        public float LandingGrip = 0.1f;
+
+        [Range(0f, 1f)]
+        [Tooltip("飞行侧轨正碰反弹速度保留比例，Juice 原值 0.6（正碰反弹后速度大小按比例缩放）。")]
+        public float RicochetKeepHeadOn = 0.6f;
+
+        [Range(0f, 1f)]
+        [Tooltip("飞行侧轨擦碰反弹速度保留比例，Juice 原值 0.9（与正碰比例按入射角正余弦混合）。")]
+        public float RicochetKeepGlancing = 0.9f;
+
+        [Min(0)]
+        [Tooltip("单颗飞行杯侧轨最多反弹次数，Juice 原值 4；发射出生时写入 RicochetsLeft，用完后侧轨按普通墙不弹处理。")]
+        public int MaxSideRailRicochets = 4;
+
+        [Header("Friction / Decay (摩擦与滑动衰减)")]
+        [Min(0f)]
+        [Tooltip("墙摩擦/切向削减系数，Juice 原值 0.17：作用于墙接触切向摩擦与飞行撞墙切向衰减，调大贴墙更不易滑。")]
+        public float WallGrip = 0.17f;
+        [Min(0f)]
+        [Tooltip("飞行期每秒衰减基数（pow(base, dt)），Juice 原值 0.9，调小如 0.8 可减少飞行/贴墙滑行距离。")]
+        public float FlightDecayBase = 0.9f;
+        [Min(0f)]
+        [Tooltip("普通滑行每秒衰减基数（pow(base, dt)），Juice 原值 0.1398，调小停得更快。")]
+        public float SlideDecayBase = 0.1398f;
 
         [Header("Launch Input (发射触发区域)")]
         [Tooltip("开启后只有按下位置在桌面有效区域内才开始瞄准和发射，避免全屏误触。区域边界取 TrayLeft~TrayRight 与 TrayTop~BottomWallY。")]
@@ -79,17 +137,7 @@ namespace JuiceZuneloCash.Runtime.Board
         public float LaunchAreaVerticalPadding = 0.1f;
 
         [Header("Slide Physics (滑动物理)")]
-        /// <summary>Zero in top-down mode; rigidbodies also force gravityScale = 0. Kept for prefab serialization.</summary>
-        public float Gravity = 0f;
-        public float MaxAimAngle = 50f;
         public float LaunchCooldown = 0.25f;
-        /// <summary>Legacy linear drag value kept for prefab serialization; rigidbodies use drag = 0 and SlideDecayBase instead.</summary>
-        [HideInInspector]
-        public float SlideDrag = 3.0f;
-        /// <summary>Per-second velocity multiplier applied exponentially in FixedUpdate: velocity *= Pow(SlideDecayBase, dt).</summary>
-        public float SlideDecayBase = 0.22f;
-        /// <summary>Speed below which a cup's velocity is snapped to zero.</summary>
-        public float RestSpeed = 0.04f;
         /// <summary>Wait for sliding cups to settle before allowing the next push (up to MaxPushTravelTime).</summary>
         public bool RequireSettleToPush = true;
         /// <summary>Safety timeout in seconds after which micro-moving cups no longer block the next push.</summary>
@@ -107,31 +155,8 @@ namespace JuiceZuneloCash.Runtime.Board
             return TierMasses[index];
         }
 
-        // ---- Cell target merge ---------------------------------------------------
-        [Header("Cell Target Merge (可选：限制只在 Cell 墙附近合成)")]
-        /// <summary>True: cups merge only when gathered at the Cell target wall. False (default): any same-tier contact merges.</summary>
-        [Tooltip("默认关闭：发射过来的杯子撞到桌面上的同级杯子就直接合成，被碰撞的杯子原地升一级。开启后退回仅在 Cell 墙附近合成的规则。")]
-        public bool MergeOnlyAtCell = false;
-        /// <summary>Extra reach in world units around cup half-width to count a cup as gathered at the Cell wall.</summary>
-        public float CellMergeReach = 0.6f;
-
-        [Header("Merge Inertia")]
-        [Tooltip("合成后给升级杯的小惯性速度（世界单位/秒），沿被撞方向轻轻滑出一小段后自然减速停住；设为 0 可关闭。")]
-        public float MergeInertiaSpeed = 0.5f;
-
-        [Header("Proximity Merge (近距离开缝合成)")]
-        [Min(0f)]
-        [Tooltip("同档杯碰撞体间距小于等于该世界单位距离即可融合（兼容 0 碰撞穿透缝隙）。")]
-        public float MergeGap = 0.035f;
-        [Min(0.01f)]
-        [Tooltip("非碰撞配对扫描间隔（秒），避免每帧全量两两检测。")]
-        public float MergeScanInterval = 0.05f;
-        [Min(0f)]
-        [Tooltip("一次合成后全局近距扫描冷却秒数，默认 0 表示不额外限制。")]
-        public float MergeCooldown = 0f;
-
         // ---- Push gating & fail settings -----------------------------------------
-        /// <summary>Bodies slower than this count as settled (used by the push cooldown check).</summary>
+        /// <summary>Speed threshold in Unity units used for fail/settle and push gating checks (read from mapped kernel velocity).</summary>
         public float StableSpeed = 0.15f;
 
         [Header("Fail Warning (底部虚线失败判定)")]
@@ -173,11 +198,6 @@ namespace JuiceZuneloCash.Runtime.Board
         public float BombBlastForce = 4.5f;
         public float ReviveRemovalStagger = 0.06f;
 
-        // ---- Materials ---------------------------------------------------------
-        public float ElementBounciness = 0.02f;
-        public float ElementFriction = 0.2f;
-        public float WallFriction = 0.17f;
-
         public static float ToWorldX(float designX)
         {
             return designX / PixelsPerUnit;
@@ -194,5 +214,63 @@ namespace JuiceZuneloCash.Runtime.Board
         }
 
         public Vector2 TrayCenter => ToWorld((TrayLeft + TrayRight) * 0.5f, (TrayTop + TrayBottom) * 0.5f);
+
+        // 以下参数在 GlassSim 物理内核下不再生效，故集中注释隐藏并从代码字段移除。
+        // Prefab YAML 里已有的同名旧键会被 Unity 反序列化忽略，不会报错（下次重新保存 Prefab 时旧键自动消失）。
+        #region 已废弃的 Legacy 物理参数（已注释，不参与编译）
+        // // ---- Cups: legacy collider shape ----
+        // /// <summary>Legacy Unity collider ratio (colliders are disabled under GlassSim; kept for prefab serialization).</summary>
+        // public float ColliderWidthRatio = 0.9f;
+        //
+        // /// <summary>Cups taller than this (height / width) get a capsule instead of a circle.</summary>
+        // public float CapsuleAspect = 1.4f;
+        //
+        // /// <summary>Capsule height relative to the slice height.</summary>
+        // public float CapsuleHeightRatio = 0.92f;
+        //
+        // /// <summary>Legacy LaunchSpeed (world units/s); GlassSim uses GlassTuning.Launch.Speed 44.08 / Tier1Speed 41.72.</summary>
+        // [Min(0f)]
+        // [Tooltip("Legacy 字段：GlassSim 下不再生效（初速度使用内核 GlassTuning.Launch 常量），保留仅供 prefab 序列化兼容。")]
+        // public float LaunchSpeed = 14f;
+        //
+        // /// <summary>Zero in top-down mode; rigidbodies also force gravityScale = 0. Kept for prefab serialization.</summary>
+        // public float Gravity = 0f;
+        // /// <summary>Legacy angled-aim limit; aim direction is now fixed straight up. Kept for prefab serialization.</summary>
+        // [HideInInspector]
+        // public float MaxAimAngle = 50f;
+        // /// <summary>Legacy linear drag value kept for prefab serialization; GlassSim owns velocity decay.</summary>
+        // [HideInInspector]
+        // public float SlideDrag = 3.0f;
+        // /// <summary>Legacy per-second slide decay; GlassSim uses GlassTuning.Slide.DecayBase (0.1398).</summary>
+        // public float SlideDecayBase = 0.22f;
+        // /// <summary>Legacy rest speed; GlassSim uses GlassTuning.Slide.RestSpeed (0.0098).</summary>
+        // public float RestSpeed = 0.04f;
+        //
+        // [Header("Cell Target Merge (可选：限制只在 Cell 墙附近合成)")]
+        // /// <summary>Legacy Cell-wall merge gate (not used by GlassSim; kept for prefab serialization).</summary>
+        // [Tooltip("Legacy 字段：GlassSim 下按 fuseGap 接触由内核融合，此开关不再生效，保留仅供序列化兼容。")]
+        // public bool MergeOnlyAtCell = false;
+        // /// <summary>Legacy Cell merge reach (not used by GlassSim).</summary>
+        // public float CellMergeReach = 0.6f;
+        //
+        // [Header("Merge Inertia")]
+        // [Tooltip("Legacy 字段：GlassSim 合成在足印中点生成新杯，不再施加原地升档惯性速度，此值不再生效。")]
+        // public float MergeInertiaSpeed = 0.5f;
+        //
+        // [Header("Proximity Merge (近距离开缝合成)")]
+        // [Min(0f)]
+        // [Tooltip("Legacy 字段：GlassSim 融合距离使用内核 fusion.fuseGap (0.1)，此值不再生效。")]
+        // public float MergeGap = 0.035f;
+        // [Min(0.01f)]
+        // [Tooltip("Legacy 字段：GlassSim 由内核每步接触扫描驱动，不再使用周期扫描间隔。")]
+        // public float MergeScanInterval = 0.05f;
+        // [Min(0f)]
+        // [Tooltip("Legacy 字段：GlassSim 融合冷却由内核 FuseCooldown / fusion.cooldown 控制，此值不再生效。")]
+        // public float MergeCooldown = 0f;
+        //
+        // public float ElementBounciness = 0.02f;
+        // public float ElementFriction = 0.2f;
+        // public float WallFriction = 0.17f;
+        #endregion
     }
 }

@@ -36,12 +36,16 @@ namespace JuiceZuneloCash.Tests
         // ---- 阶段一 ----------------------------------------------------------
 
         [Test]
-        public void FreshFlowWaitsForLevelEight()
+        public void FreshFlowWaitsForTableOneActualLevelThirty()
         {
             Assert.AreEqual(WithdrawStage.LevelRequirement, _withdraw.Stage);
             Assert.IsTrue(_withdraw.IsFirstWithdrawal);
-            Assert.AreEqual(8, _withdraw.TargetLevel);
-            Assert.IsFalse(_withdraw.IsLevelRequirementMet);
+            Assert.AreEqual(8, _withdraw.TargetLevel, "表1显示大等级目标为 8");
+
+            _withdraw.NotifyPlayerLevel(8);
+            Assert.IsFalse(_withdraw.IsLevelRequirementMet, "显示 8 级对应实际 30 级，实际 8 级不够");
+            _withdraw.NotifyPlayerLevel(29);
+            Assert.IsFalse(_withdraw.IsLevelRequirementMet, "实际 29 级仍差一级");
             Assert.IsFalse(_withdraw.CanAdvance);
             Assert.IsFalse(_withdraw.Advance());
             Assert.AreEqual(WithdrawStage.LevelRequirement, _withdraw.Stage, "cannot skip the level requirement");
@@ -53,14 +57,14 @@ namespace JuiceZuneloCash.Tests
             int progressEvents = 0;
             _withdraw.ProgressChanged += () => progressEvents++;
 
-            _withdraw.NotifyPlayerLevel(7);
+            _withdraw.NotifyPlayerLevel(29);
             Assert.IsFalse(_withdraw.IsLevelRequirementMet);
             Assert.AreEqual(1, progressEvents);
 
-            _withdraw.NotifyPlayerLevel(7);
+            _withdraw.NotifyPlayerLevel(29);
             Assert.AreEqual(1, progressEvents, "same level is ignored");
 
-            _withdraw.NotifyPlayerLevel(8);
+            _withdraw.NotifyPlayerLevel(30);
             Assert.IsTrue(_withdraw.IsLevelRequirementMet);
             Assert.IsTrue(_withdraw.IsStageRequirementMet);
             Assert.IsTrue(_withdraw.CanAdvance);
@@ -75,7 +79,7 @@ namespace JuiceZuneloCash.Tests
         {
             var changes = new List<string>();
             _withdraw.StageChanged += (from, to) => changes.Add(from + "->" + to);
-            _withdraw.NotifyPlayerLevel(8);
+            _withdraw.NotifyPlayerLevel(30);
             _withdraw.Advance();
             CollectionAssert.AreEqual(new[] { "LevelRequirement->Eligibility" }, changes);
         }
@@ -109,7 +113,7 @@ namespace JuiceZuneloCash.Tests
             _withdraw.AddPlaySeconds(500);
             Assert.AreEqual(0, _withdraw.RealSecondsAccumulated, "not in 阶段二 yet");
 
-            _withdraw.NotifyPlayerLevel(8);
+            _withdraw.NotifyPlayerLevel(30);
             _withdraw.Advance();
             _withdraw.AddPlaySeconds(2160);
             Assert.AreEqual(36, _withdraw.DisplayMinutesElapsed, 1e-9);
@@ -124,7 +128,7 @@ namespace JuiceZuneloCash.Tests
         [Test]
         public void SixtyDisplayedMinutesTake114RealMinutes()
         {
-            _withdraw.NotifyPlayerLevel(8);
+            _withdraw.NotifyPlayerLevel(30);
             _withdraw.Advance();
             _withdraw.AddPlaySeconds(6840 - 1);
             Assert.IsFalse(_withdraw.IsEligibilityMet);
@@ -141,7 +145,7 @@ namespace JuiceZuneloCash.Tests
         [Test]
         public void RewardedVideoCutsFiveRealMinutes()
         {
-            _withdraw.NotifyPlayerLevel(8);
+            _withdraw.NotifyPlayerLevel(30);
             _withdraw.Advance();
             Assert.AreEqual(0, _withdraw.ApplyRewardedTimeReduction(), "nothing banked yet");
 
@@ -161,7 +165,7 @@ namespace JuiceZuneloCash.Tests
         [Test]
         public void IdentityNeedsOneThousandDollars()
         {
-            _withdraw.NotifyPlayerLevel(8);
+            _withdraw.NotifyPlayerLevel(30);
             _withdraw.Advance();
             _withdraw.AddPlaySeconds(6840);
             Assert.IsTrue(_withdraw.Advance());
@@ -194,7 +198,7 @@ namespace JuiceZuneloCash.Tests
 
         private void ReachIdentityMet()
         {
-            _withdraw.NotifyPlayerLevel(8);
+            _withdraw.NotifyPlayerLevel(30);
             _withdraw.Advance();
             _withdraw.AddPlaySeconds(6840);
             _withdraw.Advance();
@@ -202,7 +206,7 @@ namespace JuiceZuneloCash.Tests
         }
 
         [Test]
-        public void SubmitCreatesAnExtractingEntryAndLocksTheStage()
+        public void SubmitCreatesAnExtractingEntryAndRestartsFromTableTwo()
         {
             ReachIdentityMet();
             ReviewEntry submitted = null;
@@ -215,11 +219,24 @@ namespace JuiceZuneloCash.Tests
             Assert.AreEqual(1234.5, entry.Amount, 1e-9);
             Assert.AreEqual(ReviewStatus.Extracting, entry.Status);
             Assert.AreEqual(1, entry.Round);
-            Assert.AreEqual(WithdrawStage.Review, _withdraw.Stage);
+
+            Assert.AreEqual(WithdrawStage.LevelRequirement, _withdraw.Stage, "提审后主线立即回到升级要求（表2）");
+            Assert.IsFalse(_withdraw.IsFirstWithdrawal);
+            Assert.AreEqual(30, _withdraw.LevelStageStartActualLevel);
+            Assert.AreEqual(8, _withdraw.LevelStageStartBigLevel, "大等级从表1结束的当前大等级 8 继续累加");
+            Assert.AreEqual(48, _withdraw.TargetLevel, "8 + 表2的 40 档 = 48");
+            Assert.IsFalse(_withdraw.IsLevelRequirementMet, "非首次需要再升 145 个实际等级");
             Assert.AreEqual(1, _withdraw.History.Count);
             Assert.IsTrue(_withdraw.HasExtractingEntry());
             Assert.IsFalse(_withdraw.CanAdvance);
-            Assert.IsNull(_withdraw.SubmitForReview(500), "cannot submit twice");
+
+            // 表2 非首次门槛: 从 30 再升 144 级不够，升满 145 级（到实际 175 级）达标。
+            _withdraw.NotifyPlayerLevel(174);
+            Assert.IsFalse(_withdraw.IsLevelRequirementMet);
+            _withdraw.NotifyPlayerLevel(175);
+            Assert.IsTrue(_withdraw.IsLevelRequirementMet);
+            Assert.IsTrue(_withdraw.CanAdvance);
+            Assert.IsNull(_withdraw.SubmitForReview(500), "cannot submit outside identity stage");
         }
 
         [Test]
@@ -292,7 +309,7 @@ namespace JuiceZuneloCash.Tests
         }
 
         [Test]
-        public void CompletingAReviewRestartsFromTheLevelRequirementWithTheNextTarget()
+        public void CompletingAReviewMarksSuccessWithoutDisturbingTheNewCycle()
         {
             ReachIdentityMet();
             ReviewEntry entry = _withdraw.SubmitForReview(500);
@@ -306,12 +323,9 @@ namespace JuiceZuneloCash.Tests
             Assert.AreSame(entry, completed);
             Assert.AreEqual(ReviewStatus.Success, entry.Status);
             Assert.IsFalse(_withdraw.IsFirstWithdrawal);
-            Assert.AreEqual(1, _withdraw.CompletedWithdrawals);
-            Assert.AreEqual(58, _withdraw.TargetLevel, "8 + 50");
+            Assert.AreEqual(48, _withdraw.TargetLevel, "目标保持本轮表2的 48，不加 50");
             Assert.AreEqual(WithdrawStage.LevelRequirement, _withdraw.Stage);
-            Assert.AreEqual(0, _withdraw.RealSecondsAccumulated);
-            Assert.AreEqual(1000, _withdraw.RemainingIdentityAmount, 1e-9);
-            CollectionAssert.AreEqual(new[] { WithdrawStage.LevelRequirement }, stages, "subscribed after the submission");
+            CollectionAssert.AreEqual(new List<WithdrawStage>(), stages, "already restarted at submit");
             Assert.IsFalse(_withdraw.CompleteReview(entry.Id), "already completed");
         }
 
@@ -361,10 +375,12 @@ namespace JuiceZuneloCash.Tests
 
             var restored = new WithdrawController(_config, _clock);
             restored.SetState(
-                _withdraw.Stage, _withdraw.IsFirstWithdrawal, _withdraw.CompletedWithdrawals, _withdraw.TargetLevel,
-                _withdraw.RealSecondsAccumulated, _withdraw.RemainingIdentityAmount, _withdraw.Method, _withdraw.History);
+                _withdraw.Stage, _withdraw.IsFirstWithdrawal, _withdraw.CompletedWithdrawals, _withdraw.LevelStageStartActualLevel,
+                _withdraw.LevelStageStartBigLevel, _withdraw.RealSecondsAccumulated, _withdraw.RemainingIdentityAmount, _withdraw.Method, _withdraw.History);
 
-            Assert.AreEqual(WithdrawStage.Review, restored.Stage);
+            Assert.AreEqual(WithdrawStage.LevelRequirement, restored.Stage);
+            Assert.AreEqual(48, restored.TargetLevel);
+            Assert.AreEqual(30, restored.LevelStageStartActualLevel);
             Assert.AreEqual(1, restored.History.Count);
             Assert.AreEqual(entry.Id, restored.History[0].Id);
             Assert.IsTrue(restored.HasWithdrawMethod);

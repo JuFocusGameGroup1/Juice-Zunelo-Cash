@@ -41,6 +41,8 @@ namespace JuiceZuneloCash.Core.Save
         public bool IsFirstWithdrawal = true;
         public int CompletedWithdrawals;
         public int TargetLevel;
+        public int LevelStageStartActualLevel;
+        public int LevelStageStartBigLevel;
         public double RealSecondsAccumulated;
         public double RemainingIdentityAmount;
         public WithdrawMethod WithdrawMethod = new WithdrawMethod();

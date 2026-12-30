@@ -42,6 +42,8 @@ namespace JuiceZuneloCash.Runtime.UI
         private GameArt _art;
         private TransitionScreen _transition;
         private float _liveRefreshTimer;
+        private CashFlyEffect _cashFly;
+        private Vector2 _rewardClaimOriginLocal;
 
         public GameBoot Boot => _boot;
 
@@ -302,6 +304,10 @@ namespace JuiceZuneloCash.Runtime.UI
         private void OnRewardClaimed(ClaimResult result)
         {
             OnSessionChanged();
+            if (result != null && result.Amount > 0d)
+            {
+                PlayCashFly(result.Amount, _rewardClaimOriginLocal);
+            }
         }
 
         private void OnInventoryChanged(ItemType item)
@@ -314,6 +320,10 @@ namespace JuiceZuneloCash.Runtime.UI
             _gameScreen.RefreshCash(_session);
             _gameScreen.RefreshLevel(_session);
             _gameScreen.RefreshChain(_session);
+            if (report != null && report.CashReward > 0d)
+            {
+                PlayCashFly(report.CashReward, WorldToDesignLocal(_board.LastMergeUnityPosition));
+            }
         }
 
         private void OnDispenserChanged()
@@ -341,10 +351,6 @@ namespace JuiceZuneloCash.Runtime.UI
         private void OnBombArmedChanged(bool armed)
         {
             _gameScreen.RefreshItems(_session, _board);
-            if (armed)
-            {
-                Toast("Bomb armed: flick to launch it.");
-            }
         }
 
         private void OnTargetingChanged(ItemType? item)
@@ -458,7 +464,7 @@ namespace JuiceZuneloCash.Runtime.UI
 
                 if (!_session.Inventory.HasAny(ItemType.Bomb))
                 {
-                    ShowItemRefillOffer(ItemType.Bomb);
+                    GrantItemByAd(ItemType.Bomb);
                     return;
                 }
 
@@ -468,7 +474,7 @@ namespace JuiceZuneloCash.Runtime.UI
 
             if (!_session.Inventory.HasAny(type))
             {
-                ShowItemRefillOffer(type);
+                GrantItemByAd(type);
                 return;
             }
 
@@ -489,27 +495,18 @@ namespace JuiceZuneloCash.Runtime.UI
                 return;
             }
 
-            ShowItemRefillOffer(type);
+            GrantItemByAd(type);
         }
 
-        private void ShowItemRefillOffer(ItemType item)
+        /// <summary>道具数量为 0 时点击直接播放激励视频，看完发放道具（不弹中间确认窗、不加 toast 提醒）。</summary>
+        private void GrantItemByAd(ItemType item)
         {
-            EnqueuePopup(() =>
+            WatchRewarded(completed =>
             {
-                Sprite icon = _art != null ? _art.ItemIcon((int)item) : null;
-                _popups.Replace(_popups.LevelUpPrefab)?.BindItemRefill(icon, "+1 " + item, "Watch Video",
-                    () => WatchRewarded(completed =>
-                    {
-                        if (completed)
-                        {
-                            _session.GrantItem(item);
-                            Toast("+1 " + item);
-                        }
-                        else
-                        {
-                            Toast("Video not completed.");
-                        }
-                    }));
+                if (completed)
+                {
+                    _session.GrantItem(item);
+                }
             });
         }
 
@@ -699,7 +696,16 @@ namespace JuiceZuneloCash.Runtime.UI
             // 不显示进度条，金额为看激励获得的值
             _popups.Replace(pending.Kind == PendingRewardKind.LuckyBonus ? _popups.LuckyBonusPrefab : _popups.LevelUpPrefab)
                 ?.Bind("$+" + WithdrawCopy.FormatAmount(pending.AdAmount), "Only Claim +" + WithdrawCopy.FormatCash(pending.NoAdAmount),
-                    () => WatchRewarded(ClaimAd), () => _session.ClaimPendingReward(false));
+                    () =>
+                    {
+                        CaptureRewardClaimOrigin();
+                        WatchRewarded(ClaimAd);
+                    },
+                    () =>
+                    {
+                        CaptureRewardClaimOrigin();
+                        _session.ClaimPendingReward(false);
+                    });
         }
 
         private void ShowFailPopup()
@@ -757,7 +763,53 @@ namespace JuiceZuneloCash.Runtime.UI
                     _session.UpdateSettings(settings);
                 },
                 () => ShowInfo("Privacy Policy", "Not part of this build yet.", "OK", null, true),
-                () => ShowInfo("User Terms", "Not part of this build yet.", "OK", null, true));
+                () => ShowInfo("User Terms", "Not part of this build yet.", "OK", null, true),
+                () => EnqueuePopup(() => ShowRestartConfirm(false)));
+        }
+
+        private void PlayCashFly(double amount, Vector2 originLocal)
+        {
+            if (!Application.isPlaying || _designRoot == null || _gameScreen == null || _session == null)
+            {
+                return;
+            }
+
+            if (_cashFly == null)
+            {
+                _cashFly = CashFlyEffect.Attach(_designRoot, _gameScreen, () => _session.Wallet.Balance);
+            }
+
+            _cashFly.Play(amount, originLocal);
+        }
+
+        private Vector2 WorldToDesignLocal(Vector2 worldPosition)
+        {
+            if (_designRoot == null)
+            {
+                return Vector2.zero;
+            }
+
+            Camera cam = _boot != null ? _boot.Camera : null;
+            Vector2 screenPos = RectTransformUtility.WorldToScreenPoint(cam, worldPosition);
+            return RectTransformUtility.ScreenPointToLocalPointInRectangle(_designRoot, screenPos, cam, out Vector2 local)
+                ? local
+                : Vector2.zero;
+        }
+
+        private void CaptureRewardClaimOrigin()
+        {
+            if (_designRoot == null || _popups == null || _popups.Top == null)
+            {
+                _rewardClaimOriginLocal = new Vector2(0f, 80f);
+                return;
+            }
+
+            Transform originNode = _popups.Top.transform.Find("Frame/Money") ?? _popups.Top.transform.Find("Frame") ?? _popups.Top.transform;
+            Camera cam = _boot != null ? _boot.Camera : null;
+            Vector2 screenPos = RectTransformUtility.WorldToScreenPoint(cam, originNode.position);
+            _rewardClaimOriginLocal = RectTransformUtility.ScreenPointToLocalPointInRectangle(_designRoot, screenPos, cam, out Vector2 local)
+                ? local
+                : Vector2.zero;
         }
 
         /// <param name="onTop">Opens it above the popup that is open; that one comes back when this closes.</param>

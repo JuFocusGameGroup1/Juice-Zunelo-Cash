@@ -144,11 +144,11 @@ namespace JuiceZuneloCash.Runtime.UI
             {
                 case WithdrawStage.LevelRequirement:
                     _descriptionText.text = "Reach Level " + display.TargetLevel + " to withdraw all your cash.";
-                    progress = display.TargetLevel <= 1 ? 1 : (display.PlayerLevel + display.ProgressToNextLevel - 1) / (display.TargetLevel - 1);
-                    detail.Append("You are Lv ").Append(display.PlayerLevel)
-                        .Append(display.MergesToNextLevel > 0 ? "  ·  " + display.MergesToNextLevel + " merges to Lv " + (display.PlayerLevel + 1) : string.Empty)
-                        .Append("\nSub-level ").Append(display.SubLevelIndex).Append('/').Append(display.SubLevelCount)
-                        .Append("  ·  Level ").Append(display.ActualLevel.ToString("F1")).Append(" / ").Append(display.TargetActualLevel.ToString("F0"));
+                    progress = display.BigLevelProgress;
+                    detail.Append("You are Lv ").Append(display.Level)
+                        .Append("  ·  Sub-level ").Append(display.SubLevelIndex).Append('/').Append(display.SubLevelCount)
+                        .Append("\nLevels left: ").Append(display.LevelsLeft)
+                        .Append("  ·  Actual level ").Append(display.ActualPlayerLevel);
                     break;
 
                 case WithdrawStage.Eligibility:
@@ -185,7 +185,6 @@ namespace JuiceZuneloCash.Runtime.UI
             _hintText.text = withdraw.IsStageRequirementMet && withdraw.Stage != WithdrawStage.Review ? WithdrawCopy.LevelComplete : string.Empty;
 
             bool hasMethod = withdraw.HasWithdrawMethod;
-            bool review = hasMethod && withdraw.Stage == WithdrawStage.Review;
             _methodForm.gameObject.SetActive(!hasMethod);
             _formHint.gameObject.SetActive(!hasMethod);
             if (!hasMethod)
@@ -197,7 +196,7 @@ namespace JuiceZuneloCash.Runtime.UI
 
             // 提取界面按钮: 获取资格阶段未完成时为看激励视频, 其余阶段为 Withdraw Now.
             bool watchAd = hasMethod && withdraw.Stage == WithdrawStage.Eligibility && !withdraw.IsEligibilityMet;
-            bool withdrawNow = hasMethod && !review && !watchAd;
+            bool withdrawNow = hasMethod && !watchAd;
             _withdrawNow.gameObject.SetActive(withdrawNow);
             _watchAd.gameObject.SetActive(watchAd);
             if (withdrawNow)
@@ -210,8 +209,10 @@ namespace JuiceZuneloCash.Runtime.UI
                 _watchAdLabel.text = "Video  -" + session.Config.Withdraw.Eligibility.RewardedAdReductionMinutes.ToString("F0") + " min";
             }
 
-            _history.gameObject.SetActive(review);
-            if (review)
+            // 历史记录在任何阶段都可见（提审后主线立刻重开表2等级要求，失败记录可随时重提）。
+            bool showHistory = withdraw.History.Count > 0;
+            _history.gameObject.SetActive(showHistory);
+            if (showHistory)
             {
                 ShowHistory(withdraw);
             }
@@ -220,7 +221,7 @@ namespace JuiceZuneloCash.Runtime.UI
         /// <summary>Countdown texts only; cheap enough to call a few times per second.</summary>
         public void RefreshLive(GameSession session)
         {
-            if (!IsOpen || session.Withdraw.Stage != WithdrawStage.Review)
+            if (!IsOpen || session.Withdraw.History.Count == 0)
             {
                 return;
             }

@@ -82,14 +82,11 @@ namespace JuiceZuneloCash.Core.Configuration
         /// <summary>非首次提现使用表2.</summary>
         public List<WithdrawLevelRow> SubsequentWithdrawalTable = new List<WithdrawLevelRow>();
 
-        /// <summary>首次提现: 达到 8 级即可提现.</summary>
-        public int FirstWithdrawalTargetLevel;
-
         /// <summary>
-        /// "非首次提现…每次需再提升 50 级". How this combines with 表2 is left open by the doc;
-        /// implemented as: each completed withdrawal raises the target player level by this amount.
+        /// 首次提现: 表1显示的大等级目标 (8级，对应表1最后一行实际等级 30)。
+        /// 非首次使用表2走满全部 40 档（第40行实际等级列 145），不再使用原文误写的每次 +50 级。
         /// </summary>
-        public int AdditionalLevelsPerWithdrawal;
+        public int FirstWithdrawalTargetLevel;
     }
 
     /// <summary>阶段二: 获取资格 (doc §四（二）, 表8).</summary>

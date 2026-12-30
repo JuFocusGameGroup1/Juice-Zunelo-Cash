@@ -288,8 +288,11 @@ namespace JuiceZuneloCash.EditorTools
             Add("07_after_info", 0.3f, () => Click("Frame/Yes", Popup<InfoPopup>()),
                 () => Require(Popup<SettingsPopup>() != null, "SettingsPopup expected back under the policy"));
 
-            Add("07b_after_settings", 0.4f, () => Click("Frame/OK", Popup<SettingsPopup>()),
-                () => Require(Popup<InfoPopup>() == null && !AnyPopup, "popups left open"));
+            Add("07b_settings_restart", 0.4f, () => Click("Frame/OK", Popup<SettingsPopup>()),
+                () => Require(Popup<SettingsPopup>() == null && Popup<RestartPopup>() != null, "Settings Restart did not open RestartPopup"));
+
+            Add("07c_cancel_restart", 0.4f, () => Click("Frame/No", Popup<RestartPopup>()),
+                () => Require(Popup<InfoPopup>() == null && !AnyPopup, "popups left open after cancelling restart"));
 
             Add("08_withdraw", 0.4f, () => Click("Cash", Hud()), () => Require(Withdraw() != null && Withdraw().IsOpen, "WithdrawScreen did not open"));
 
@@ -309,8 +312,8 @@ namespace JuiceZuneloCash.EditorTools
                 var paid = new ReviewEntry("smoke-paid", now.AddDays(-20), 40.0, 1) { Status = ReviewStatus.Success };
                 var failed = new ReviewEntry("smoke-failed", now.AddDays(-9), 3.25, 1) { Status = ReviewStatus.Failed };
                 Session.Wallet.Credit(100);
-                Session.Withdraw.SetState(WithdrawStage.Review, false, 1, Session.Withdraw.TargetLevel,
-                    Session.Withdraw.RealSecondsAccumulated, Session.Withdraw.RemainingIdentityAmount, Session.Withdraw.Method,
+                Session.Withdraw.SetState(WithdrawStage.LevelRequirement, false, 1, Session.Withdraw.LevelStageStartActualLevel,
+                    Session.Withdraw.LevelStageStartBigLevel, Session.Withdraw.RealSecondsAccumulated, Session.Withdraw.RemainingIdentityAmount, Session.Withdraw.Method,
                     new[] { failed, paid });
                 Withdraw().Refresh(Session);
             }, () => Require(Object.FindObjectsOfType<HistoryRow>().Length == 2, "expected 2 history rows"));

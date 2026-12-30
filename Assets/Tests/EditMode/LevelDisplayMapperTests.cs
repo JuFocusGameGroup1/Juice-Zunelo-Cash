@@ -17,6 +17,20 @@ namespace JuiceZuneloCash.Tests
             _config = GameConfig.CreateDefault();
         }
 
+        private static LevelProgress LevelsAtActual(int actualLevel)
+        {
+            var levels = new LevelProgress(GameConfig.CreateDefault().Level);
+            levels.SetState(TestSessions.MergesForLevel(actualLevel));
+            return levels;
+        }
+
+        private LevelDisplayInfo DisplayFirst(int actualLevel, out WithdrawController withdraw)
+        {
+            withdraw = new WithdrawController(_config.Withdraw, new FakeClock());
+            withdraw.NotifyPlayerLevel(actualLevel);
+            return LevelDisplayMapper.Compute(_config.Withdraw, withdraw, LevelsAtActual(actualLevel));
+        }
+
         [Test]
         public void ActualLevelIsTheRunningSumOfSubLevels_FirstTable()
         {
@@ -27,87 +41,137 @@ namespace JuiceZuneloCash.Tests
                 Assert.AreEqual(expected[level - 1], LevelDisplayMapper.GetCumulativeActual(table, level), 1e-9, "level " + level);
                 Assert.AreEqual(expected[level - 1], table[level - 1].ActualLevel, 1e-9, "table column agrees with the sum");
             }
-
-            Assert.AreEqual(2, LevelDisplayMapper.GetSubLevels(table, 5));
-            Assert.AreEqual(12, LevelDisplayMapper.GetSubLevels(table, 8));
-            Assert.AreEqual(12, LevelDisplayMapper.GetSubLevels(table, 9), "levels past the table repeat the last row");
-            Assert.AreEqual(42, LevelDisplayMapper.GetCumulativeActual(table, 9), 1e-9);
         }
 
         [Test]
         public void ActualLevelIsTheRunningSumOfSubLevels_SubsequentTable()
         {
             var table = _config.Withdraw.LevelRequirement.SubsequentWithdrawalTable;
-            double[] cumulativeAt = { 5, 10, 12, 23, 39, 60, 86, 117, 145 };
-            int[] levels = { 5, 10, 11, 16, 21, 26, 31, 36, 40 };
-            for (int i = 0; i < levels.Length; i++)
+            Assert.AreEqual(145, table[table.Count - 1].ActualLevel, 1e-9);
+            Assert.AreEqual(145, LevelDisplayMapper.GetCumulativeActual(table, table.Count), 1e-9);
+        }
+
+        [Test]
+        public void TableOneMapsActualLevelToBigLevelAndSubProgress()
+        {
+            LevelDisplayInfo d1 = DisplayFirst(1, out _);
+            Assert.AreEqual(1, d1.Level);
+            Assert.AreEqual(0, d1.SubLevelIndex);
+            Assert.AreEqual(1, d1.SubLevelCount);
+            Assert.AreEqual(8, d1.TargetLevel);
+            Assert.AreEqual(30, d1.TargetActualLevel, 1e-9);
+            Assert.AreEqual(7, d1.LevelsLeft);
+            Assert.IsFalse(d1.IsTargetReached);
+
+            LevelDisplayInfo d5 = DisplayFirst(5, out _);
+            Assert.AreEqual(5, d5.Level);
+            Assert.AreEqual(0, d5.SubLevelIndex);
+            Assert.AreEqual(2, d5.SubLevelCount);
+
+            LevelDisplayInfo d6 = DisplayFirst(6, out _);
+            Assert.AreEqual(6, d6.ActualPlayerLevel);
+            Assert.AreEqual(5, d6.Level, "用户实际 6 级显示 5 级");
+            Assert.AreEqual(1, d6.SubLevelIndex, "小进度 1 级");
+            Assert.AreEqual(2, d6.SubLevelCount, "小进度 1/2");
+            Assert.AreEqual(0.5, d6.BigLevelProgress, 1e-9);
+
+            // 实际 6 级升到一半 (6→7 需 25 次合成，再走 15 次 = 60%): 小进度内部进度 0.6，大等级整体进度 (1+0.6)/2 = 0.8
+            var levels = LevelsAtActual(6);
+            levels.AddMerges(15);
+            var w = new WithdrawController(_config.Withdraw, new FakeClock());
+            w.NotifyPlayerLevel(levels.Level);
+            LevelDisplayInfo mid = LevelDisplayMapper.Compute(_config.Withdraw, w, levels);
+            Assert.AreEqual(5, mid.Level);
+            Assert.AreEqual(1, mid.SubLevelIndex);
+            Assert.AreEqual(0.6, mid.SubLevelFill, 1e-9);
+            Assert.AreEqual(0.8, mid.BigLevelProgress, 1e-9);
+
+            LevelDisplayInfo d7 = DisplayFirst(7, out _);
+            Assert.AreEqual(6, d7.Level);
+            Assert.AreEqual(0, d7.SubLevelIndex);
+            Assert.AreEqual(4, d7.SubLevelCount);
+        }
+
+        [Test]
+        public void TableOneCompletesAtActualLevelThirty()
+        {
+            LevelDisplayInfo at8 = DisplayFirst(8, out _);
+            Assert.AreEqual(6, at8.Level, "实际 8 级在表1只换算到显示 6 级");
+            Assert.IsFalse(at8.IsTargetReached);
+
+            LevelDisplayInfo at29 = DisplayFirst(29, out _);
+            Assert.AreEqual(8, at29.Level, "表1最后一档显示大等级封顶在 8，不滑落也不乱跳");
+            Assert.IsFalse(at29.IsTargetReached);
+            Assert.AreEqual(0, at29.LevelsLeft);
+
+            LevelDisplayInfo at30 = DisplayFirst(30, out _);
+            Assert.AreEqual(8, at30.Level);
+            Assert.IsTrue(at30.IsTargetReached);
+            Assert.AreEqual(1, at30.BigLevelProgress, 1e-9);
+            Assert.AreEqual(0, at30.LevelsLeft);
+        }
+
+        [Test]
+        public void TableTwoAccumulatesFromCurrentBigLevelAndRequires145MoreActualLevels()
+        {
+            var w = new WithdrawController(_config.Withdraw, new FakeClock());
+            w.NotifyPlayerLevel(30);
+            w.Advance();
+            w.AddPlaySeconds(w.RequiredRealSeconds);
+            w.Advance();
+            w.RegisterIdentityProgress(1000);
+            w.SubmitForReview(100);
+
+            Assert.IsFalse(w.IsFirstWithdrawal);
+            Assert.AreEqual(30, w.LevelStageStartActualLevel);
+            Assert.AreEqual(8, w.LevelStageStartBigLevel);
+            Assert.AreEqual(48, w.TargetLevel);
+
+            LevelDisplayInfo AtActual(int actual)
             {
-                Assert.AreEqual(cumulativeAt[i], LevelDisplayMapper.GetCumulativeActual(table, levels[i]), 1e-9, "level " + levels[i]);
+                var levels = LevelsAtActual(actual);
+                w.NotifyPlayerLevel(actual);
+                return LevelDisplayMapper.Compute(_config.Withdraw, w, levels);
             }
 
-            Assert.AreEqual(1, LevelDisplayMapper.GetSubLevels(table, 10));
-            Assert.AreEqual(2, LevelDisplayMapper.GetSubLevels(table, 11));
-            Assert.AreEqual(3, LevelDisplayMapper.GetSubLevels(table, 16));
-            Assert.AreEqual(7, LevelDisplayMapper.GetSubLevels(table, 36));
-            Assert.AreEqual(7, LevelDisplayMapper.GetSubLevels(table, 41), "extrapolated");
-            Assert.AreEqual(152, LevelDisplayMapper.GetCumulativeActual(table, 41), 1e-9);
-        }
+            LevelDisplayInfo start = AtActual(30);
+            Assert.AreEqual(8, start.Level, "切到表2时从当前大等级 8 继续，不掉回 1 也不跳成 19");
+            Assert.AreEqual(48, start.TargetLevel);
+            Assert.AreEqual(40, start.LevelsLeft);
+            Assert.AreEqual(1, start.SubLevelCount, "表2第1行小等级要求为 1");
 
-        [Test]
-        public void DisplayFollowsProgressInsideTheCurrentLevel()
-        {
-            var levels = new LevelProgress(_config.Level);
-            levels.AddMerges(22); // level 5, 2 of the 5 merges towards level 6
+            LevelDisplayInfo after5 = AtActual(35); // 本轮升了 5 级，走完表2前 5 行
+            Assert.AreEqual(13, after5.Level);
+            Assert.AreEqual(35, after5.LevelsLeft);
 
-            LevelDisplayInfo info = LevelDisplayMapper.Compute(_config.Withdraw, true, levels, 8);
-            Assert.AreEqual(5, info.PlayerLevel);
-            Assert.AreEqual(0.4, info.ProgressToNextLevel, 1e-9);
-            Assert.AreEqual(3, info.MergesToNextLevel);
-            Assert.AreEqual(8, info.TargetLevel);
-            Assert.AreEqual(3, info.LevelsLeft);
-            Assert.AreEqual(2, info.SubLevelCount, "小等级要求 of level 5");
-            Assert.AreEqual(0, info.SubLevelIndex);
-            Assert.AreEqual(4.8, info.ActualLevel, 1e-9, "4 completed sub-levels + 40% of 2");
-            Assert.AreEqual(30, info.TargetActualLevel, 1e-9);
-            Assert.IsFalse(info.IsTargetReached);
-        }
+            LevelDisplayInfo at10 = AtActual(40); // 表2第11行（小等级 2，区间 [10,12)）
+            Assert.AreEqual(18, at10.Level);
+            Assert.AreEqual(2, at10.SubLevelCount);
+            Assert.AreEqual(0, at10.SubLevelIndex);
 
-        [Test]
-        public void SubLevelIndexAdvancesWithMergeProgress()
-        {
-            var levels = new LevelProgress(_config.Level);
-            levels.AddMerges(21); // 20% of the way from level 5 to 6, one of two sub-levels
-            LevelDisplayInfo info = LevelDisplayMapper.Compute(_config.Withdraw, true, levels, 8);
-            Assert.AreEqual(0, info.SubLevelIndex);
-            Assert.AreEqual(4.4, info.ActualLevel, 1e-9);
+            LevelDisplayInfo at11 = AtActual(41); // 走完第 1 个小进度
+            Assert.AreEqual(18, at11.Level);
+            Assert.AreEqual(1, at11.SubLevelIndex);
 
-            levels.AddMerges(2); // 60%
-            info = LevelDisplayMapper.Compute(_config.Withdraw, true, levels, 8);
-            Assert.AreEqual(1, info.SubLevelIndex);
-            Assert.AreEqual(5.2, info.ActualLevel, 1e-9);
-        }
+            LevelDisplayInfo at144 = AtActual(174); // 再升 144 级仍未走满 145
+            Assert.IsFalse(at144.IsTargetReached);
+            Assert.AreEqual(47, at144.Level);
+            Assert.AreEqual(1, at144.LevelsLeft);
 
-        [Test]
-        public void TargetReachedReportsNoLevelsLeft()
-        {
-            var levels = new LevelProgress(_config.Level);
-            levels.AddMerges(30); // level 9
-            LevelDisplayInfo info = LevelDisplayMapper.Compute(_config.Withdraw, true, levels, 8);
-            Assert.AreEqual(9, info.PlayerLevel);
-            Assert.AreEqual(0, info.LevelsLeft);
-            Assert.IsTrue(info.IsTargetReached);
-        }
+            LevelDisplayInfo at145 = AtActual(175); // 再升满 145 级走满表2
+            Assert.IsTrue(at145.IsTargetReached);
+            Assert.AreEqual(48, at145.Level);
+            Assert.AreEqual(0, at145.LevelsLeft);
 
-        [Test]
-        public void NonFirstWithdrawalUsesTheSubsequentTable()
-        {
-            var levels = new LevelProgress(_config.Level);
-            levels.AddMerges(22);
-            LevelDisplayInfo info = LevelDisplayMapper.Compute(_config.Withdraw, false, levels, 58);
-            Assert.AreEqual(1, info.SubLevelCount, "levels 1–10 hold a single sub-level in 表2");
-            Assert.AreEqual(4.4, info.ActualLevel, 1e-9, "4 completed + 40% of 1");
-            Assert.AreEqual(271, info.TargetActualLevel, 1e-9, "145 + 18 levels × 7 sub-levels");
-            Assert.AreEqual(53, info.LevelsLeft);
+            // 再走一轮表2：大等级继续从 48 累加到 88，本轮基准变成当前实际等级。
+            w.Advance();
+            w.AddPlaySeconds(w.RequiredRealSeconds);
+            w.Advance();
+            w.RegisterIdentityProgress(1000);
+            w.SubmitForReview(100);
+            Assert.AreEqual(48, w.LevelStageStartBigLevel);
+            Assert.AreEqual(88, w.TargetLevel);
+            Assert.AreEqual(175, w.LevelStageStartActualLevel);
         }
     }
 
@@ -129,12 +193,18 @@ namespace JuiceZuneloCash.Tests
             _withdraw = new WithdrawController(_config.Withdraw, new FakeClock());
         }
 
-        private LevelDisplayInfo DisplayFor(int merges)
+        private LevelDisplayInfo DisplayForActual(int actualLevel)
         {
             var levels = new LevelProgress(_config.Level);
-            levels.AddMerges(merges);
-            _withdraw.NotifyPlayerLevel(levels.Level); // GameSession does this on every level-up
-            return LevelDisplayMapper.Compute(_config.Withdraw, _withdraw.IsFirstWithdrawal, levels, _withdraw.TargetLevel);
+            levels.SetState(TestSessions.MergesForLevel(actualLevel));
+            _withdraw.NotifyPlayerLevel(levels.Level);
+            return LevelDisplayMapper.Compute(_config.Withdraw, _withdraw, levels);
+        }
+
+        private void AdvancePastLevelStage()
+        {
+            _withdraw.NotifyPlayerLevel(30);
+            _withdraw.Advance();
         }
 
         [Test]
@@ -150,92 +220,85 @@ namespace JuiceZuneloCash.Tests
         public void LevelStageButtonShowsProgressBreakdown()
         {
             Assert.AreEqual(
-                "Lv 5/8 · 3 merges to Lv 6 · Sub-level 0/2",
-                WithdrawCopy.GetWithdrawButtonText(_withdraw, DisplayFor(22), 0));
+                "Lv 5/8 · Sub-level 1/2",
+                WithdrawCopy.GetWithdrawButtonText(_withdraw, DisplayForActual(6), 0));
         }
 
         [Test]
         public void EveryFinishedStageShowsWithdrawNow()
         {
-            Assert.AreEqual("Withdraw Now", WithdrawCopy.GetWithdrawButtonText(_withdraw, DisplayFor(30), 0), "level met");
+            LevelDisplayInfo met = DisplayForActual(30);
+            Assert.AreEqual("Withdraw Now", WithdrawCopy.GetWithdrawButtonText(_withdraw, met, 0), "表1 完成 (实际30级)");
 
-            _withdraw.NotifyPlayerLevel(8);
             _withdraw.Advance();
             _withdraw.AddPlaySeconds(2160);
-            Assert.AreEqual("24 min to withdraw all", WithdrawCopy.GetWithdrawButtonText(_withdraw, DisplayFor(30), 0));
+            Assert.AreEqual("24 min to withdraw all", WithdrawCopy.GetWithdrawButtonText(_withdraw, met, 0));
             _withdraw.AddPlaySeconds(4680);
-            Assert.AreEqual("Withdraw Now", WithdrawCopy.GetWithdrawButtonText(_withdraw, DisplayFor(30), 0), "time met");
+            Assert.AreEqual("Withdraw Now", WithdrawCopy.GetWithdrawButtonText(_withdraw, met, 0), "time met");
 
             _withdraw.Advance();
-            Assert.AreEqual("$1,000 left to withdraw all", WithdrawCopy.GetWithdrawButtonText(_withdraw, DisplayFor(30), 0));
+            Assert.AreEqual("$1,000 left to withdraw all", WithdrawCopy.GetWithdrawButtonText(_withdraw, met, 0));
             _withdraw.RegisterIdentityProgress(449.5);
-            Assert.AreEqual("$550.50 left to withdraw all", WithdrawCopy.GetWithdrawButtonText(_withdraw, DisplayFor(30), 0));
+            Assert.AreEqual("$550.50 left to withdraw all", WithdrawCopy.GetWithdrawButtonText(_withdraw, met, 0));
             _withdraw.RegisterIdentityProgress(1000);
-            Assert.AreEqual("Withdraw Now", WithdrawCopy.GetWithdrawButtonText(_withdraw, DisplayFor(30), 0), "identity met");
+            Assert.AreEqual("Withdraw Now", WithdrawCopy.GetWithdrawButtonText(_withdraw, met, 0), "identity met");
 
             _withdraw.SubmitForReview(1000);
-            Assert.AreEqual("Withdraw $1,000", WithdrawCopy.GetWithdrawButtonText(_withdraw, DisplayFor(30), 1000));
+            Assert.AreEqual("Lv 8/48 · Sub-level 0/1", WithdrawCopy.GetWithdrawButtonText(_withdraw, DisplayForActual(30), 0), "提交后回到新一轮表2等级要求");
         }
 
         [Test]
         public void LevelStartHintFollowsTheStage()
         {
-            Assert.AreEqual("3 levels left to withdraw all instantly", WithdrawCopy.GetLevelStartHint(_withdraw, DisplayFor(22)));
-            Assert.AreEqual("1 level left to withdraw all instantly", WithdrawCopy.GetLevelStartHint(_withdraw, DisplayFor(26)));
-            Assert.AreEqual("You can now withdraw cash.", WithdrawCopy.GetLevelStartHint(_withdraw, DisplayFor(30)));
+            Assert.AreEqual("3 levels left to withdraw all instantly", WithdrawCopy.GetLevelStartHint(_withdraw, DisplayForActual(5)));
+            Assert.AreEqual("1 level left to withdraw all instantly", WithdrawCopy.GetLevelStartHint(_withdraw, DisplayForActual(11)));
+            Assert.AreEqual("You can now withdraw cash.", WithdrawCopy.GetLevelStartHint(_withdraw, DisplayForActual(30)));
 
-            _withdraw.NotifyPlayerLevel(8);
-            _withdraw.Advance();
+            AdvancePastLevelStage();
             _withdraw.AddPlaySeconds(2160);
-            Assert.AreEqual("24 mins left to withdraw all instantly", WithdrawCopy.GetLevelStartHint(_withdraw, DisplayFor(30)));
+            Assert.AreEqual("24 mins left to withdraw all instantly", WithdrawCopy.GetLevelStartHint(_withdraw, DisplayForActual(30)));
             _withdraw.AddPlaySeconds(4680);
-            Assert.AreEqual("You can now withdraw cash.", WithdrawCopy.GetLevelStartHint(_withdraw, DisplayFor(30)));
+            Assert.AreEqual("You can now withdraw cash.", WithdrawCopy.GetLevelStartHint(_withdraw, DisplayForActual(30)));
 
             _withdraw.Advance();
-            Assert.AreEqual("$1,000 left to withdraw all instantly", WithdrawCopy.GetLevelStartHint(_withdraw, DisplayFor(30)));
+            Assert.AreEqual("$1,000 left to withdraw all instantly", WithdrawCopy.GetLevelStartHint(_withdraw, DisplayForActual(30)));
             _withdraw.RegisterIdentityProgress(1000);
-            Assert.AreEqual("You can now withdraw cash.", WithdrawCopy.GetLevelStartHint(_withdraw, DisplayFor(30)));
-
-            _withdraw.SubmitForReview(1000);
-            Assert.AreEqual("Withdrawal in review", WithdrawCopy.GetLevelStartHint(_withdraw, DisplayFor(30)));
+            Assert.AreEqual("You can now withdraw cash.", WithdrawCopy.GetLevelStartHint(_withdraw, DisplayForActual(30)));
         }
 
         [Test]
         public void ProgressBubbleFollowsStageCopyAndVisibility()
         {
-            var level = WithdrawCopy.GetBubbleState(_withdraw, DisplayFor(22));
+            var level = WithdrawCopy.GetBubbleState(_withdraw, DisplayForActual(6));
             Assert.IsTrue(level.Visible);
-            Assert.AreEqual("Lv 5/8 · Sub-level 0/2", level.Line1);
-            StringAssert.StartsWith("Actual ", level.Line2);
+            Assert.AreEqual("Lv 5/8 · Sub-level 1/2", level.Line1);
+            Assert.AreEqual("3 levels left", level.Line2);
 
-            var levelDone = WithdrawCopy.GetBubbleState(_withdraw, DisplayFor(30));
+            var levelDone = WithdrawCopy.GetBubbleState(_withdraw, DisplayForActual(30));
             Assert.IsTrue(levelDone.Visible);
-            Assert.AreEqual("Withdraw Now", levelDone.Line1, "level met shows Withdraw Now");
+            Assert.AreEqual("Withdraw Now", levelDone.Line1);
             Assert.AreEqual(string.Empty, levelDone.Line2);
 
-            _withdraw.NotifyPlayerLevel(8);
             _withdraw.Advance();
             _withdraw.AddPlaySeconds(2160);
-            var elig = WithdrawCopy.GetBubbleState(_withdraw, DisplayFor(30));
+            var elig = WithdrawCopy.GetBubbleState(_withdraw, DisplayForActual(30));
             Assert.IsTrue(elig.Visible);
             Assert.AreEqual("24 minutes to", elig.Line1);
             Assert.AreEqual("withdraw all", elig.Line2);
 
             _withdraw.AddPlaySeconds(4680);
-            var eligDone = WithdrawCopy.GetBubbleState(_withdraw, DisplayFor(30));
-            Assert.AreEqual("Withdraw Now", eligDone.Line1, "time 0 / eligibility met shows Withdraw Now");
+            var eligDone = WithdrawCopy.GetBubbleState(_withdraw, DisplayForActual(30));
+            Assert.IsTrue(eligDone.Visible);
+            Assert.AreEqual("Withdraw Now", eligDone.Line1);
 
             _withdraw.Advance();
-            var id = WithdrawCopy.GetBubbleState(_withdraw, DisplayFor(30));
+            var id = WithdrawCopy.GetBubbleState(_withdraw, DisplayForActual(30));
             Assert.AreEqual("$1,000 left to", id.Line1);
             Assert.AreEqual("withdraw all", id.Line2);
 
             _withdraw.RegisterIdentityProgress(1000);
-            var idDone = WithdrawCopy.GetBubbleState(_withdraw, DisplayFor(30));
-            Assert.AreEqual("Withdraw Now", idDone.Line1, "identity met shows Withdraw Now");
-
-            _withdraw.SubmitForReview(1000);
-            Assert.IsFalse(WithdrawCopy.GetBubbleState(_withdraw, DisplayFor(30)).Visible, "Bubble hidden during Review");
+            var idDone = WithdrawCopy.GetBubbleState(_withdraw, DisplayForActual(30));
+            Assert.AreEqual("Withdraw Now", idDone.Line1);
         }
 
         [Test]

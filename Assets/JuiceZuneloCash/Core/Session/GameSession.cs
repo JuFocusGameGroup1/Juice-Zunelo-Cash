@@ -352,7 +352,7 @@ namespace JuiceZuneloCash.Core.Session
         /// <summary>Level requirement / sub-level / 实际等级 numbers for the withdraw UI.</summary>
         public LevelDisplayInfo GetLevelDisplay()
         {
-            return LevelDisplayMapper.Compute(Config.Withdraw, Withdraw.IsFirstWithdrawal, Levels, Withdraw.TargetLevel);
+            return LevelDisplayMapper.Compute(Config.Withdraw, Withdraw, Levels);
         }
 
         // ---- Withdrawal ------------------------------------------------------
@@ -538,6 +538,8 @@ namespace JuiceZuneloCash.Core.Session
                 IsFirstWithdrawal = Withdraw.IsFirstWithdrawal,
                 CompletedWithdrawals = Withdraw.CompletedWithdrawals,
                 TargetLevel = Withdraw.TargetLevel,
+                LevelStageStartActualLevel = Withdraw.LevelStageStartActualLevel,
+                LevelStageStartBigLevel = Withdraw.LevelStageStartBigLevel,
                 RealSecondsAccumulated = Withdraw.RealSecondsAccumulated,
                 RemainingIdentityAmount = Withdraw.RemainingIdentityAmount,
                 WithdrawMethod = Withdraw.Method.Clone(),
@@ -568,14 +570,15 @@ namespace JuiceZuneloCash.Core.Session
             Inventory.SetCounts(data.ItemCounts);
             Dispenser.SetState(data.DispenserQueue, data.DispenserRecent);
 
-            int targetLevel = data.TargetLevel > 0
-                ? data.TargetLevel
+            int startBigLevel = data.LevelStageStartBigLevel > 0
+                ? data.LevelStageStartBigLevel
                 : Config.Withdraw.LevelRequirement.FirstWithdrawalTargetLevel;
             Withdraw.SetState(
                 Enum.IsDefined(typeof(WithdrawStage), data.WithdrawStage) ? (WithdrawStage)data.WithdrawStage : WithdrawStage.LevelRequirement,
                 data.IsFirstWithdrawal,
                 data.CompletedWithdrawals,
-                targetLevel,
+                data.LevelStageStartActualLevel,
+                startBigLevel,
                 data.RealSecondsAccumulated,
                 data.RemainingIdentityAmount,
                 data.WithdrawMethod,

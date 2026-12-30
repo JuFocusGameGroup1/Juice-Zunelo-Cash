@@ -161,6 +161,20 @@ namespace JuiceZuneloCash.Tests
             }
         }
 
+        /// <summary>Cumulative merges needed to reach a real player level under 表3.</summary>
+        public static int MergesForLevel(int level)
+        {
+            if (level <= 1) return 0;
+            int[] steps = { 0, 5, 10, 15, 20, 25, 25, 30, 30, 40 };
+            int total = 0;
+            for (int l = 2; l <= level; l++)
+            {
+                total += l <= 10 ? steps[l - 1] : 40;
+            }
+
+            return total;
+        }
+
         /// <summary>Claims every pending popup with the rewarded-video value.</summary>
         public static void DrainPending(Core.Session.GameSession session)
         {
@@ -173,7 +187,7 @@ namespace JuiceZuneloCash.Tests
         /// <summary> Drives a fresh session into 阶段二 (level requirement met, method filled). </summary>
         public static void ReachEligibility(Core.Session.GameSession session)
         {
-            MergeUpTo(session, 30);
+            MergeUpTo(session, 1000); // 表1完成条件: 实际等级达到 30 (累计 1000 次合成)
             session.SetWithdrawMethod("PayPal", "Tester", "tester@example.com");
             bool advanced = session.AdvanceWithdrawStage(out string reason);
             Assert.IsTrue(advanced, reason);

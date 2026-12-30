@@ -26,9 +26,9 @@ namespace JuiceZuneloCash.Core.Withdraw
         }
 
         /// <summary>
-        /// Withdraw 按钮文案: 等级要求阶段显示已完成等级、当前等级、可提取等级与小等级进度要求;
+        /// 提现进度按钮文案: 等级要求阶段显示换算后的当前/目标大等级与小进度;
         /// 获取资格阶段显示剩余时长 + "to withdraw all"; 身份验证阶段显示剩余金额 + "left to withdraw
-        /// all"; 任一阶段完成后统一显示 Withdraw Now.
+        /// all"; 当前阶段条件达成时统一显示 Withdraw Now.
         /// </summary>
         public static string GetWithdrawButtonText(
             WithdrawController withdraw,
@@ -45,11 +45,9 @@ namespace JuiceZuneloCash.Core.Withdraw
 
                     return string.Format(
                         CultureInfo.InvariantCulture,
-                        "Lv {0}/{1} · {2} merges to Lv {3} · Sub-level {4}/{5}",
-                        display.PlayerLevel,
+                        "Lv {0}/{1} · Sub-level {2}/{3}",
+                        display.Level,
                         display.TargetLevel,
-                        display.MergesToNextLevel,
-                        display.PlayerLevel + 1,
                         display.SubLevelIndex,
                         display.SubLevelCount);
 
@@ -99,7 +97,7 @@ namespace JuiceZuneloCash.Core.Withdraw
 
         /// <summary>
         /// 主界面 Bubble (剩余进度提示, doc 第9节 关卡界面-提现-剩余进度提示):
-        /// 升级要求时显示当前/可提取等级、小等级进度与已完成实际等级; 获取资格时显示剩余时长 + to withdraw all;
+        /// 升级要求时显示换算后的当前/目标大等级、小进度与剩余大等级数; 获取资格时显示剩余时长 + to withdraw all;
         /// 身份验证时显示剩余金额 + left to withdraw all; 当前阶段条件达成时统一显示 Withdraw Now;
         /// 进入提取审核 (Review) 后隐藏 Bubble。
         /// </summary>
@@ -115,8 +113,8 @@ namespace JuiceZuneloCash.Core.Withdraw
 
                     return new BubbleState(
                         true,
-                        string.Format(CultureInfo.InvariantCulture, "Lv {0}/{1} · Sub-level {2}/{3}", display.PlayerLevel, display.TargetLevel, display.SubLevelIndex, display.SubLevelCount),
-                        string.Format(CultureInfo.InvariantCulture, "Actual {0:F1}/{1:F0}", display.ActualLevel, display.TargetActualLevel));
+                        string.Format(CultureInfo.InvariantCulture, "Lv {0}/{1} · Sub-level {2}/{3}", display.Level, display.TargetLevel, display.SubLevelIndex, display.SubLevelCount),
+                        Plural(display.LevelsLeft, "level") + " left");
 
                 case WithdrawStage.Eligibility:
                     if (withdraw.IsEligibilityMet)

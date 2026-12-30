@@ -1,4 +1,5 @@
 using System.Reflection;
+using JuiceZuneloCash.Core.GlassSim;
 using JuiceZuneloCash.Core.Items;
 using JuiceZuneloCash.Runtime.Art;
 using JuiceZuneloCash.Runtime.Board;
@@ -8,6 +9,7 @@ using UnityEngine;
 
 namespace JuiceZuneloCash.Tests
 {
+    [TestFixture]
     public class BoardTuningTests
     {
         private GameObject m_BoardObject;
@@ -30,7 +32,6 @@ namespace JuiceZuneloCash.Tests
             cameraObject.transform.SetParent(m_BoardObject.transform, false);
             Camera camera = cameraObject.AddComponent<Camera>();
             m_Board.Initialize(m_Session, camera, m_Art);
-            m_Board.Settings.MergeOnlyAtCell = false;
         }
 
         [TearDown]
@@ -40,42 +41,39 @@ namespace JuiceZuneloCash.Tests
             {
                 Object.DestroyImmediate(m_BoardObject);
             }
-
-            Physics2D.simulationMode = SimulationMode2D.FixedUpdate;
         }
 
         [Test]
-        public void PhysicsMaterialsIterationsAndWallFrictionAreConfigured()
+        public void GlassSimRunsSinglePathAndLegacyCollidersAreDisabled()
         {
-            Assert.AreEqual(10, Physics2D.velocityIterations);
-            Assert.AreEqual(10, Physics2D.positionIterations);
-            Assert.AreEqual(0.02f, m_Board.Settings.ElementBounciness, 0.0001f);
-            Assert.AreEqual(0.15f, m_Board.Settings.ElementFriction, 0.0001f);
-            Assert.AreEqual(0.17f, m_Board.Settings.WallFriction, 0.0001f);
+            Assert.IsNotNull(m_Board.Simulation, "BoardController owns a GlassSimulation instance");
             Assert.AreEqual(0.25f, m_Board.Settings.LaunchCooldown, 0.0001f);
             Assert.AreEqual(1.0f, m_Board.Settings.MaxPushTravelTime, 0.0001f);
+            Assert.AreEqual(0.1398f, GlassTuning.Slide.DecayBase, 1e-6f);
+            Assert.AreEqual(0.15f, GlassTuning.Contact.Grip, 1e-6f);
+            Assert.AreEqual(0.17f, GlassTuning.Table.WallGrip, 1e-6f);
 
-            PhysicsMaterial2D elementMat = m_Board.PhysicsMaterial;
-            Assert.IsNotNull(elementMat);
-            Assert.AreEqual(0.02f, elementMat.bounciness, 0.0001f);
-            Assert.AreEqual(0.15f, elementMat.friction, 0.0001f);
-
-            PhysicsMaterial2D wallMat = m_Board.WallPhysicsMaterial;
-            Assert.IsNotNull(wallMat);
-            Assert.AreEqual(0.17f, wallMat.friction, 0.0001f);
             foreach (string wall in new[] { "WallLeft", "WallRight", "Ceiling", "BottomWall" })
             {
-                BoxCollider2D box = m_Board.transform.Find("Table/" + wall).GetComponent<BoxCollider2D>();
-                Assert.AreSame(wallMat, box.sharedMaterial, wall + " uses wall physics material");
+                Transform node = m_Board.transform.Find("Table/" + wall);
+                Assert.IsNotNull(node, wall + " node kept for hierarchy");
+                BoxCollider2D box = node.GetComponent<BoxCollider2D>();
+                Assert.IsNotNull(box);
+                Assert.IsFalse(box.enabled, wall + " legacy rectangle collider disabled");
             }
 
-            MergeElement cup = m_Board.SpawnElement(1, new Vector2(1f, 2f));
-            Assert.AreSame(elementMat, cup.Collider.sharedMaterial, "cup collider keeps element material, not wall material");
-            Assert.AreEqual(0f, cup.Body.drag, 0.0001f, "cup linear drag is cleared to avoid double damping");
+            MergeElement cup = m_Board.SpawnElement(1, new Vector2(2.7f, 4f));
+            Assert.IsNotNull(cup.Body);
+            Assert.IsFalse(cup.Body.simulated, "cup rigidbody not simulated");
+            Assert.IsFalse(cup.Body.useAutoMass);
+            foreach (Collider2D col in cup.GetComponentsInChildren<Collider2D>(true))
+            {
+                Assert.IsFalse(col.enabled, "all cup colliders disabled");
+            }
         }
 
         [Test]
-        public void TierMassTableMatchesAndClampsOutOfRange()
+        public void TierHeftMatchesCatalogAndSetTierUpdatesKernel()
         {
             float[] expected =
             {
@@ -85,136 +83,120 @@ namespace JuiceZuneloCash.Tests
             Assert.AreEqual(16, BoardSettings.TierMasses.Length);
             for (int i = 0; i < expected.Length; i++)
             {
-                Assert.AreEqual(expected[i], BoardSettings.TierMasses[i], 0.0001f, "mass index " + i);
+                Assert.AreEqual(expected[i], BoardSettings.TierMasses[i], 0.0001f, "legacy mass table matches heft " + i);
+                Assert.AreEqual(expected[i], GlassTierCatalog.Get(i + 1).Heft, 0.0001f, "catalog heft tier " + (i + 1));
                 MergeElement cup = m_Board.SpawnElement(i + 1, new Vector2(1f + i * 0.01f, 4f));
-                Assert.AreEqual(expected[i], cup.Body.mass, 0.0001f, "spawned mass tier " + (i + 1));
+                Assert.IsTrue(m_Board.Simulation.TryGetBody(cup.PhysicsHandle, out GlassBody b));
+                Assert.AreEqual(expected[i], b.Heft, 0.0001f, "kernel body heft tier " + (i + 1));
             }
 
-            MergeElement element = m_Board.SpawnElement(5, new Vector2(2f, 5f));
-            element.ApplyTier(0, m_Art);
-            Assert.AreEqual(0.53f, element.Body.mass, 0.0001f, "tier 0 clamps to first mass");
-            element.ApplyTier(-3, m_Art);
-            Assert.AreEqual(0.53f, element.Body.mass, 0.0001f, "negative tier clamps to first mass");
-            element.ApplyTier(99, m_Art);
-            Assert.AreEqual(7.20f, element.Body.mass, 0.0001f, "tier above table clamps to last mass");
-            Assert.AreEqual(0.53f, BoardSettings.GetTierMass(-100), 0.0001f);
+            m_Board.ClearBoard();
+            MergeElement element = m_Board.SpawnElement(5, new Vector2(2f, 4f));
+            Assert.IsTrue(m_Board.Simulation.SetTier(element.PhysicsHandle, 12));
+            Assert.IsTrue(m_Board.Simulation.TryGetBody(element.PhysicsHandle, out GlassBody up));
+            Assert.AreEqual(12, up.Tier);
+            Assert.AreEqual(7.2f, up.Heft, 0.0001f);
+            Assert.IsFalse(m_Board.Simulation.SetTier(element.PhysicsHandle, 0));
+            Assert.IsFalse(m_Board.Simulation.SetTier(element.PhysicsHandle, 18));
         }
 
         [Test]
-        public void FixedUpdateAppliesExponentialDecayAndRestSpeedWithoutTouchingSpecialStates()
+        public void KernelSlideDecayAndPauseThroughBoardController()
         {
-            MergeElement cup = m_Board.SpawnElement(1, new Vector2(1f, 5f));
-            cup.Body.velocity = new Vector2(10f, 0f);
-            InvokeFixedUpdate();
-            float expectedSpeed = 10f * Mathf.Pow(m_Board.Settings.SlideDecayBase, Time.fixedDeltaTime);
-            Assert.AreEqual(expectedSpeed, cup.Body.velocity.x, 0.001f);
-            Assert.AreEqual(0f, cup.Body.drag, 0.0001f);
+            MergeElement cup = GlassBoardTestDriver.SpawnAtFootCenter(m_Board, 1, new GlassVec2(0f, 0f));
+            const float dt = 1f / 60f;
+            GlassBoardTestDriver.SetKernelVelocityPhys(m_Board, cup.PhysicsHandle, new GlassVec2(10f, 0f));
 
-            cup.Body.velocity = new Vector2(m_Board.Settings.RestSpeed * 0.5f, 0f);
-            InvokeFixedUpdate();
-            Assert.AreEqual(Vector2.zero, cup.Body.velocity, "below RestSpeed snaps to zero");
+            m_Board.Simulation.StepOnce(dt);
+            GlassBoardTestDriver.Drain(m_Board);
+            m_Board.Simulation.TryGetBody(cup.PhysicsHandle, out GlassBody b);
+            Assert.AreEqual(10f * Mathf.Pow(GlassTuning.Slide.DecayBase, dt), b.Velocity.X, 1e-3f,
+                "kernel applies shipped SlideDecayBase, not legacy Settings.SlideDecayBase");
+            Assert.AreEqual(0f, b.Velocity.Y, 1e-4f);
 
-            MergeElement merging = m_Board.SpawnElement(1, new Vector2(2f, 5f));
-            merging.MarkMerging();
-            merging.Body.velocity = new Vector2(5f, 0f);
-            InvokeFixedUpdate();
-            Assert.AreEqual(5f, merging.Body.velocity.x, 0.001f, "merging cup is not damped as normal cup");
+            GlassBoardTestDriver.SetKernelVelocityPhys(m_Board, cup.PhysicsHandle, new GlassVec2(GlassTuning.Slide.RestSpeed * 0.5f, 0f));
+            m_Board.Simulation.StepOnce(dt);
+            m_Board.Simulation.TryGetBody(cup.PhysicsHandle, out b);
+            Assert.AreEqual(0f, b.Velocity.X, 1e-5f, "below kernel restSpeed snaps velocity to zero");
 
-            cup.Body.velocity = new Vector2(8f, 0f);
+            GlassBoardTestDriver.SetKernelVelocityPhys(m_Board, cup.PhysicsHandle, new GlassVec2(8f, 0f));
             m_Board.SetPaused(true);
+            Assert.IsTrue(m_Board.Simulation.Frozen, "SetPaused freezes GlassSimulation");
+            m_Board.Simulation.AdvanceFrame(0.5f);
+            m_Board.Simulation.TryGetBody(cup.PhysicsHandle, out b);
+            Assert.AreEqual(8f, b.Velocity.X, 1e-4f, "frozen simulation does not advance or decay");
             m_Board.SetPaused(false);
-            typeof(BoardController).GetField("_state", BindingFlags.Instance | BindingFlags.NonPublic)
-                .SetValue(m_Board, BoardState.Failed);
-            InvokeFixedUpdate();
-            Assert.AreEqual(8f, cup.Body.velocity.x, 0.001f, "failed board skips fixed decay");
+            Assert.IsFalse(m_Board.Simulation.Frozen);
         }
 
         [Test]
-        public void MergeGapThresholdInsideAndOutsideScan()
+        public void FuseGapBandControlsFusionThreshold()
         {
-            m_Board.Settings.MergeGap = 0.035f;
-            m_Board.Settings.MergeCooldown = 0f;
+            float effFuse = m_Board.Simulation.EffectiveFuseGap;
 
-            MergeElement outsideA = m_Board.SpawnElement(3, new Vector2(1f, 6f));
-            MergeElement outsideB = m_Board.SpawnElement(3, new Vector2(1f, 5f));
-            SetHorizontalColliderGap(outsideA, outsideB, m_Board.Settings.MergeGap + 0.05f);
+            // Outside-fuseGap pair on the left, inside-fuseGap pair on the right, well separated from each other.
+            GlassBoardTestDriver.SpawnPairAtClearance(m_Board, 4, effFuse + 0.12f, true, new GlassVec2(-3.5f, 0f), out _, out _);
+            GlassBoardTestDriver.SpawnPairAtClearance(m_Board, 4, 0.04f, true, new GlassVec2(3.5f, 0f), out _, out _);
 
-            m_Board.ScanProximityMerges();
-            RunMergeQueue();
-            Assert.AreEqual(0, m_Session.Levels.MergeCount, "gap larger than MergeGap does not merge");
-            Assert.IsFalse(outsideA.IsMerging);
-            Assert.IsFalse(outsideB.IsMerging);
+            GlassBoardTestDriver.Step(m_Board, 20);
 
-            MergeElement insideA = m_Board.SpawnElement(4, new Vector2(3f, 6f));
-            MergeElement insideB = m_Board.SpawnElement(4, new Vector2(3f, 5f));
-            SetHorizontalColliderGap(insideA, insideB, m_Board.Settings.MergeGap * 0.5f);
-
-            m_Board.ScanProximityMerges();
-            Assert.IsTrue(insideA.IsMerging && insideB.IsMerging, "scan flags pair inside MergeGap before merge processing");
-            RunMergeQueue();
-
-            Assert.AreEqual(1, m_Session.Levels.MergeCount, "gap inside MergeGap merges exactly once");
-            int survivors = 0;
-            if (insideA != null) survivors++;
-            if (insideB != null) survivors++;
-            Assert.AreEqual(1, survivors);
+            Assert.AreEqual(1, m_Session.Levels.MergeCount, "only the pair inside fuseGap merges");
+            Assert.AreEqual(3, m_Board.Simulation.BodyCount);
+            Assert.AreEqual(2, CountAliveOfTier(4), "outside-fuseGap T4 pair stays two unmerged cups");
+            Assert.AreEqual(1, CountAliveOfTier(5), "inside-fuseGap T4 pair becomes one T5");
         }
 
         [Test]
-        public void CollisionScanAndChainEntriesDoNotDoubleMerge()
+        public void PairFusesOnlyOnceAcrossMultipleSteps()
         {
-            MergeElement a = m_Board.SpawnElement(2, new Vector2(1.2f, 5.5f));
-            MergeElement b = m_Board.SpawnElement(2, new Vector2(1.2f, 5.65f));
-            SetHorizontalColliderGap(a, b, 0.01f);
+            GlassBoardTestDriver.SpawnPairAtClearance(m_Board, 2, 0.03f, true, new GlassVec2(0f, 1f), out _, out _);
 
-            m_Board.NotifyCupTouch(a, b);
-            m_Board.NotifyCupTouch(b, a);
-            m_Board.RequestMerge(a, b);
-            m_Board.ScanProximityMerges();
-            RunMergeQueue();
-            RunMergeQueue();
+            GlassBoardTestDriver.Step(m_Board, 25);
 
-            Assert.AreEqual(1, m_Session.Levels.MergeCount, "collision and scan share RequestMerge dedup");
+            Assert.AreEqual(1, m_Session.Levels.MergeCount, "pair consumed once without repeat merge events");
+            Assert.AreEqual(0, CountAliveOfTier(2));
             Assert.AreEqual(1, CountAliveOfTier(3));
-
-            MergeElement c = m_Board.SpawnElement(3, new Vector2(1.2f, 6.0f));
-            MergeElement upgraded = null;
-            foreach (MergeElement candidate in m_BoardObject.GetComponentsInChildren<MergeElement>())
-            {
-                if (candidate != c && candidate.Tier == 3) upgraded = candidate;
-            }
-            Assert.IsNotNull(upgraded);
-            SetCenterDistance(upgraded, c, 0.4f);
-            m_Board.RequestMerge(c, upgraded);
-            RunMergeQueue();
-            Assert.AreEqual(2, m_Session.Levels.MergeCount, "one chain merge settles once");
-
-            MergeElement n1 = m_Board.SpawnElement(6, new Vector2(3.5f, 5.5f));
-            MergeElement n2 = m_Board.SpawnElement(6, new Vector2(3.5f, 5.6f));
-            MergeElement n3 = m_Board.SpawnElement(6, new Vector2(3.5f, 5.7f));
-            m_Board.RequestMerge(n1, n2);
-            m_Board.RequestMerge(n2, n3);
-            m_Board.ScanProximityMerges();
-            RunMergeQueue();
-            Assert.AreEqual(1, m_Session.Levels.MergeCount - 2, "pairing three same-tier cups consumes at most pairs once");
         }
 
         [Test]
-        public void MergeCooldownBlocksScanUntilElapsed()
+        public void ThreeSameTierCupsFuseAsSinglePairNotAllAtOnce()
         {
-            m_Board.Settings.MergeCooldown = 5f;
-            MergeElement firstA = m_Board.SpawnElement(2, new Vector2(1f, 5f));
-            MergeElement firstB = m_Board.SpawnElement(2, new Vector2(1f, 5.1f));
-            m_Board.RequestMerge(firstA, firstB);
-            RunMergeQueue();
-            Assert.AreEqual(1, m_Session.Levels.MergeCount);
+            // Three T6 bodies where C sits below the midpoint of A and B with C-A and C-B clearance both 0.04 (inside fuse band).
+            GlassBoardTestDriver.SpawnPairAtClearance(m_Board, 6, 0.04f, true, new GlassVec2(0f, 1f), out MergeElement va, out MergeElement vb);
+            MergeElement vc = m_Board.SpawnElement(6, new Vector2(0f, 6f));
+            GlassSimulation sim = m_Board.Simulation;
+            sim.TryGetSlot(va.PhysicsHandle, out int sa);
+            sim.TryGetSlot(vb.PhysicsHandle, out int sb);
+            sim.TryGetSlot(vc.PhysicsHandle, out int sc);
+            GlassVec2 pa = sim.GetBodyAt(sa).Position;
+            GlassVec2 pb = sim.GetBodyAt(sb).Position;
+            float midX = (pa.X + pb.X) * 0.5f;
+            float midY = (pa.Y + pb.Y) * 0.5f;
 
-            MergeElement nextA = m_Board.SpawnElement(4, new Vector2(3f, 5f));
-            MergeElement nextB = m_Board.SpawnElement(4, new Vector2(3f, 5.05f));
-            m_Board.ScanProximityMerges();
-            RunMergeQueue();
-            Assert.AreEqual(1, m_Session.Levels.MergeCount, "MergeCooldown suppresses immediate next scan merge");
-            Assert.IsFalse(nextA.IsMerging);
+            float lo = 0.05f, hi = 15f;
+            for (int i = 0; i < 50; i++)
+            {
+                float dy = (lo + hi) * 0.5f;
+                GlassBoardTestDriver.SetBodyPositionPhys(m_Board, vc, new GlassVec2(midX, midY - dy));
+                float clr = sim.MeasurePairClearance(sc, sa, out _);
+                if (clr > 0.04f) hi = dy;
+                else lo = dy;
+            }
+            float finalDy = (lo + hi) * 0.5f;
+            GlassBoardTestDriver.SetBodyPositionPhys(m_Board, vc, new GlassVec2(midX, midY - finalDy));
+            float clrCA = sim.MeasurePairClearance(sc, sa, out _);
+            float clrCB = sim.MeasurePairClearance(sc, sb, out _);
+            Assert.AreEqual(0.04f, clrCA, 2e-3f, "C to A in band");
+            Assert.AreEqual(0.04f, clrCB, 2e-3f, "C to B in band");
+            Assert.Less(clrCA, sim.EffectiveFuseGap);
+            Assert.Less(clrCB, sim.EffectiveFuseGap);
+
+            GlassBoardTestDriver.Step(m_Board, 30);
+
+            Assert.AreEqual(1, m_Session.Levels.MergeCount, "three pairwise-fusable cups produce one pair fusion, not three");
+            Assert.AreEqual(1, CountAliveOfTier(6), "one T6 remains unmerged");
+            Assert.AreEqual(1, CountAliveOfTier(7), "one T7 created (T7 cannot fuse with T6)");
+            Assert.AreEqual(2, m_Board.Simulation.BodyCount);
         }
 
         [Test]
@@ -226,23 +208,23 @@ namespace JuiceZuneloCash.Tests
             m_Board.Settings.LaunchGraceSeconds = 0.7f;
 
             MergeElement cup = m_Board.SpawnElement(1, new Vector2(2.7f, 5f));
-            PlaceCupBottom(cup, lineY + m_Board.Settings.WarningDistance + 0.5f, Vector2.zero);
-            InvokeFailDetection(1f);
+            GlassBoardTestDriver.SetCupMetricY(m_Board, cup, lineY + m_Board.Settings.WarningDistance + 0.5f, Vector2.zero);
+            GlassBoardTestDriver.InvokeFailDetection(m_Board, 1f);
             Assert.AreEqual(FailWarningState.Normal, m_Board.WarningState);
             Assert.IsFalse(m_Board.IsWarning);
 
-            PlaceCupBottom(cup, lineY + 0.3f, Vector2.zero);
-            InvokeFailDetection(0.1f);
+            GlassBoardTestDriver.SetCupMetricY(m_Board, cup, lineY + 0.3f, Vector2.zero);
+            GlassBoardTestDriver.InvokeFailDetection(m_Board, 0.1f);
             Assert.AreEqual(FailWarningState.Normal, m_Board.WarningState, "near line before AlertOnDelay stays normal");
             Assert.IsFalse(m_Board.IsWarning);
 
-            InvokeFailDetection(0.16f);
+            GlassBoardTestDriver.InvokeFailDetection(m_Board, 0.16f);
             Assert.AreEqual(FailWarningState.Approaching, m_Board.WarningState);
             Assert.IsTrue(m_Board.IsWarning);
             Assert.AreEqual(BoardState.Playing, m_Board.State);
 
-            PlaceCupBottom(cup, lineY - 0.05f, Vector2.zero);
-            InvokeFailDetection(0.2f);
+            GlassBoardTestDriver.SetCupMetricY(m_Board, cup, lineY - 0.05f, Vector2.zero);
+            GlassBoardTestDriver.InvokeFailDetection(m_Board, 0.2f);
             Assert.AreEqual(FailWarningState.Crossing, m_Board.WarningState, "crossing continues flashing before fail");
             Assert.IsTrue(m_Board.IsWarning);
             Assert.AreEqual(BoardState.Playing, m_Board.State);
@@ -255,17 +237,17 @@ namespace JuiceZuneloCash.Tests
             Color normalColor = BoardController.EvaluateFloorLineColor(FailWarningState.Normal, 1.3f);
             Assert.AreEqual(new Color(1f, 1f, 1f, 0.9f), normalColor);
 
-            PlaceCupBottom(cup, lineY + 2.5f, Vector2.zero);
-            InvokeFailDetection(0.016f);
+            GlassBoardTestDriver.SetCupMetricY(m_Board, cup, lineY + 2.5f, Vector2.zero);
+            GlassBoardTestDriver.InvokeFailDetection(m_Board, 0.016f);
             Assert.AreEqual(FailWarningState.Normal, m_Board.WarningState, "returning to safe zone recovers to normal");
             Assert.IsFalse(m_Board.IsWarning);
             Assert.AreEqual(BoardState.Playing, m_Board.State);
 
-            PlaceCupBottom(cup, lineY - 0.05f, Vector2.zero);
+            GlassBoardTestDriver.SetCupMetricY(m_Board, cup, lineY - 0.05f, Vector2.zero);
             m_Board.Settings.FailStableSeconds = 0.5f;
-            InvokeFailDetection(0.3f);
+            GlassBoardTestDriver.InvokeFailDetection(m_Board, 0.3f);
             Assert.AreEqual(BoardState.Playing, m_Board.State);
-            InvokeFailDetection(0.25f);
+            GlassBoardTestDriver.InvokeFailDetection(m_Board, 0.25f);
             Assert.AreEqual(BoardState.Failed, m_Board.State, "crossing countdown still fails after FailStableSeconds");
             Assert.IsFalse(m_Board.IsWarning);
         }
@@ -280,50 +262,43 @@ namespace JuiceZuneloCash.Tests
             m_Board.Settings.MaxSecondsAboveLine = 6f;
 
             MergeElement launched = m_Board.SpawnElement(1, new Vector2(2.7f, 5f));
-            PlaceCupBottom(launched, lineY - 0.2f, Vector2.zero);
+            GlassBoardTestDriver.SetCupMetricY(m_Board, launched, lineY - 0.2f, Vector2.zero);
             launched.MarkLaunched();
-            InvokeFailDetection(1f);
+            GlassBoardTestDriver.InvokeFailDetection(m_Board, 1f);
             Assert.AreEqual(BoardState.Playing, m_Board.State, "launch grace never fails");
             Assert.AreEqual(FailWarningState.Normal, m_Board.WarningState, "launch grace never warns");
 
             MergeElement nearLaunched = m_Board.SpawnElement(1, new Vector2(2.4f, 5f));
-            PlaceCupBottom(nearLaunched, lineY + 0.2f, Vector2.zero);
+            GlassBoardTestDriver.SetCupMetricY(m_Board, nearLaunched, lineY + 0.2f, Vector2.zero);
             nearLaunched.MarkLaunched();
-            InvokeFailDetection(1f);
+            GlassBoardTestDriver.InvokeFailDetection(m_Board, 1f);
             Assert.AreEqual(FailWarningState.Normal, m_Board.WarningState, "freshly launched cup in warning band not warned");
 
             typeof(MergeElement).GetField("_launchedAt", BindingFlags.Instance | BindingFlags.NonPublic)
                 .SetValue(launched, Time.time - m_Board.Settings.LaunchGraceSeconds - 0.05f);
-            Object.DestroyImmediate(nearLaunched.gameObject);
-            InvokeFailDetection(0.2f);
+            m_Board.RemoveElement(nearLaunched);
+            GlassBoardTestDriver.InvokeFailDetection(m_Board, 0.2f);
             Assert.AreEqual(FailWarningState.Crossing, m_Board.WarningState, "after launch grace crossing state resumes");
             Assert.AreEqual(BoardState.Playing, m_Board.State);
 
             m_Board.ClearBoard();
             m_Board.Settings.WholeItemPastLine = true;
             MergeElement whole = m_Board.SpawnElement(1, new Vector2(2.7f, 5f));
-            Physics2D.SyncTransforms();
-            float rootBelowBottom = whole.transform.position.y - whole.Bottom;
-            float topAboveRoot = whole.Top - whole.transform.position.y;
-            Vector2 rootPos = new Vector2(2.7f, lineY + 0.05f - topAboveRoot);
-            whole.transform.position = rootPos;
-            whole.Body.position = rootPos;
-            whole.Body.velocity = Vector2.zero;
-            Physics2D.SyncTransforms();
-            Assert.Less(whole.Bottom, lineY, "bottom is already below line");
-            Assert.Greater(whole.Top, lineY, "top is still above line");
+            GlassBoardTestDriver.SetCupMetricY(m_Board, whole, lineY + 0.02f, Vector2.zero, true);
 
-            InvokeFailDetection(0.3f);
-            Assert.AreEqual(FailWarningState.Approaching, m_Board.WarningState, "WholeItemPastLine=true only warns near line when top crosses");
+            float bottomMappedY = GlassBoardTestDriver.MappedMetricY(m_Board, whole, false);
+            float topMappedY = GlassBoardTestDriver.MappedMetricY(m_Board, whole, true);
+            Assert.Less(bottomMappedY, lineY, "bottom edge metric already below line");
+            Assert.Greater(topMappedY, lineY, "top edge metric still above line");
+
+            GlassBoardTestDriver.InvokeFailDetection(m_Board, 0.3f);
+            Assert.AreEqual(FailWarningState.Approaching, m_Board.WarningState, "WholeItemPastLine=true warns on top proximity, not bottom crossing");
             Assert.AreEqual(BoardState.Playing, m_Board.State);
 
-            whole.transform.position = new Vector3(rootPos.x, lineY - 0.1f - topAboveRoot, 0f);
-            whole.Body.position = whole.transform.position;
-            Physics2D.SyncTransforms();
-            Assert.Less(whole.Top, lineY, "now top is past line");
-            InvokeFailDetection(0.1f);
+            GlassBoardTestDriver.SetCupMetricY(m_Board, whole, lineY - 0.05f, Vector2.zero, true);
+            Assert.Less(GlassBoardTestDriver.MappedMetricY(m_Board, whole, true), lineY, "top edge now past line");
+            GlassBoardTestDriver.InvokeFailDetection(m_Board, 0.1f);
             Assert.AreEqual(FailWarningState.Crossing, m_Board.WarningState, "WholeItemPastLine=true crossing once whole item passes");
-            Assert.Greater(topAboveRoot, Mathf.Abs(rootBelowBottom), "cup body extends upward from bottom-anchor root");
         }
 
         [Test]
@@ -355,7 +330,7 @@ namespace JuiceZuneloCash.Tests
 
                 ui.OnItemClicked(ItemType.Bomb);
                 Assert.IsTrue(m_Board.IsBombArmed);
-                InvokeBoardFail();
+                GlassBoardTestDriver.InvokeBoardFail(m_Board);
                 Assert.AreEqual(BoardState.Failed, m_Board.State);
                 Assert.IsFalse(m_Board.IsBombArmed, "Fail disarms bomb");
                 Assert.AreEqual(initial, m_Session.Inventory.GetCount(ItemType.Bomb), "Fail does not change bomb inventory");
@@ -376,6 +351,11 @@ namespace JuiceZuneloCash.Tests
             Assert.AreEqual(initial - 1, m_Session.Inventory.GetCount(ItemType.Bomb), "launch deducts one bomb via session");
             Assert.AreEqual(1, m_Board.AliveBombCount, "one bomb spawned");
             Assert.IsFalse(m_Board.IsBombArmed, "bomb no longer armed after launch");
+
+            BombBehaviour liveBomb = FindActiveBomb();
+            Assert.IsNotNull(liveBomb);
+            Assert.IsTrue(m_Board.Simulation.TryGetBody(liveBomb.PhysicsHandle, out GlassBody bb));
+            Assert.IsTrue(bb.IsBomb && bb.Tier == 17 && bb.InFlight, "bomb is a kernel tier-17 launched body");
 
             m_Board.ClearBoard();
             Assert.AreEqual(initial - 1, m_Session.Inventory.GetCount(ItemType.Bomb), "clearing launched bomb never refunds");
@@ -412,8 +392,9 @@ namespace JuiceZuneloCash.Tests
             m_Board.Settings.BombBoomLeadSeconds = 0.5f;
             int bombsBefore = m_Session.Inventory.GetCount(ItemType.Bomb);
 
-            MergeElement nearCup = m_Board.SpawnElement(3, new Vector2(2.0f, 5.0f));
-            Vector2 blastPoint = new Vector2(2.0f, 5.6f);
+            Vector2 blastPosUnity = m_Board.ShooterPosition + Vector2.up * 1.5f;
+            MergeElement nearCup = m_Board.SpawnElement(3, blastPosUnity);
+            Vector2 nearCupViewPos = nearCup.transform.position;
 
             m_Board.ArmBomb();
             m_Board.Launch();
@@ -421,10 +402,18 @@ namespace JuiceZuneloCash.Tests
             Assert.IsNotNull(bomb, "launched bomb exists");
             Assert.AreEqual(bombsBefore - 1, m_Session.Inventory.GetCount(ItemType.Bomb));
 
-            bomb.transform.position = blastPoint;
-            bomb.Body.velocity = Vector2.zero;
-            Physics2D.SyncTransforms();
+            // Position the kernel bomb body at the cup so blast center maps onto nearCupViewPos.
+            Assert.IsTrue(m_Board.Simulation.TryGetBody(bomb.PhysicsHandle, out GlassBody bombBody));
+            m_Board.Simulation.TryGetBody(nearCup.PhysicsHandle, out GlassBody cupBody);
+            GlassVec2 bombPosPhys = m_Board.Mapping.ToPhysics(new GlassVec2(nearCupViewPos.x, nearCupViewPos.y));
+            bombBody.Position = bombPosPhys;
+            bombBody.Velocity = default(GlassVec2);
+            Assert.IsTrue(m_Board.Simulation.TryGetSlot(bomb.PhysicsHandle, out int bSlot));
+            m_Board.Simulation.SetBodyAt(bSlot, bombBody);
+            bomb.transform.position = new Vector3(nearCupViewPos.x, nearCupViewPos.y, bomb.transform.position.z);
 
+            Assert.IsFalse(bomb.Body.simulated, "bomb Rigidbody2D disabled");
+            Assert.IsFalse(bomb.GetComponent<CircleCollider2D>().enabled, "bomb collider disabled");
             Assert.IsNotNull(bomb.RangeRenderer);
             Assert.IsTrue(bomb.RangeRenderer.enabled, "range ring visible immediately from launch");
             Assert.AreEqual(Color.white, bomb.RangeRenderer.color, "range ring solid opaque white with original art color, no red flash or alpha fade");
@@ -456,6 +445,8 @@ namespace JuiceZuneloCash.Tests
             Assert.AreEqual(1, explodedEvents, "air burst explodes once with no collisions");
             Assert.IsTrue(reportedDestroyed >= 1, "near cup counted in explosion");
             Assert.IsTrue(nearCup == null, "cup inside blast radius was removed");
+            m_Board.Simulation.FlushRetired();
+            Assert.IsFalse(m_Board.Simulation.TryGetBody(cupBody.Handle, out _), "cup removed from kernel bodies map");
             Assert.IsTrue(bomb == null, "bomb object destroyed after explosion");
             Assert.AreEqual(0, m_Board.AliveBombCount);
         }
@@ -464,65 +455,66 @@ namespace JuiceZuneloCash.Tests
         public void BombStrikeClearOnTouchDefaultsOffAndCanBeEnabled()
         {
             m_Board.Settings.BombStrikeClearOnTouch = false;
-            MergeElement cup = m_Board.SpawnElement(2, new Vector2(2f, 5f));
-            GameObject bombObject = new GameObject("ManualBomb");
-            bombObject.AddComponent<Rigidbody2D>();
-            bombObject.AddComponent<CircleCollider2D>();
-            BombBehaviour bomb = bombObject.AddComponent<BombBehaviour>();
-            bomb.Setup(m_Board, m_Art, m_Board.PhysicsMaterial);
+            MergeElement cup = GlassBoardTestDriver.SpawnAtFootCenter(m_Board, 2, new GlassVec2(1f, 0f));
 
-            var collision = (Collision2D)System.Activator.CreateInstance(typeof(Collision2D), true);
-            typeof(Collision2D).GetField("m_Collider", BindingFlags.Instance | BindingFlags.NonPublic)
-                .SetValue(collision, cup.Collider.GetInstanceID());
-            typeof(BombBehaviour).GetMethod("OnCollisionEnter2D", BindingFlags.Instance | BindingFlags.NonPublic)
-                .Invoke(bomb, new object[] { collision });
-            bomb.TickFuse(0f);
-            Assert.IsFalse(cup.IsMerging, "with BombStrikeClearOnTouch=false touch does not clear cup");
-            Assert.IsTrue(cup.gameObject != null);
+            m_Board.ArmBomb();
+            m_Board.Launch();
+            BombBehaviour bomb = FindActiveBomb();
+            Assert.IsNotNull(bomb);
+
+            // Move kernel bomb body onto the cup FootCenter, then run the real BoardController touch-clear step.
+            GlassVec2 cupFc = GlassBoardTestDriver.FootCenterOf(m_Board, cup);
+            Assert.IsTrue(m_Board.Simulation.TryGetBody(bomb.PhysicsHandle, out GlassBody bombBody));
+            Assert.IsTrue(m_Board.Simulation.TryGetSlot(bomb.PhysicsHandle, out int slot));
+            bombBody.Position = new GlassVec2(cupFc.X - bombBody.FootShift.X, cupFc.Y - bombBody.FootShift.Y);
+            bombBody.Velocity = default(GlassVec2);
+            m_Board.Simulation.SetBodyAt(slot, bombBody);
+
+            GlassBoardTestDriver.InvokePrivate(m_Board, "UpdateBombTouchClear");
+            Assert.IsTrue(cup != null && cup.IsAlive, "with BombStrikeClearOnTouch=false touch does not clear cup");
+            Assert.AreEqual(0, m_Session.Levels.MergeCount);
 
             m_Board.Settings.BombStrikeClearOnTouch = true;
-            typeof(BombBehaviour).GetMethod("OnCollisionEnter2D", BindingFlags.Instance | BindingFlags.NonPublic)
-                .Invoke(bomb, new object[] { collision });
-            bomb.TickFuse(0f);
-            Assert.IsTrue(cup == null, "with BombStrikeClearOnTouch=true touch clears cup");
-            Object.DestroyImmediate(bombObject);
+            GlassBoardTestDriver.InvokePrivate(m_Board, "UpdateBombTouchClear");
+            Assert.IsTrue(cup == null, "with BombStrikeClearOnTouch=true touch clears cup via kernel RemoveGlass");
+            m_Board.Simulation.TryGetBody(bomb.PhysicsHandle, out GlassBody bombAfter);
+            Assert.IsFalse(bombAfter.Retired, "touch-clear removes struck cup, bomb stays until fuse explodes");
         }
 
         [Test]
-        public void ExplosionClearsInnerEllipseAndPushesOuterEllipseByNormalizedDistance()
+        public void ExplosionClearsInnerEllipseAndAppliesRadialKernelImpulse()
         {
             float radius = m_Board.Settings.BombExplosionRadius;
             Vector2 radii = m_Board.GetExplosionRadii(radius);
-            float rx = radii.x;
-            float ry = radii.y;
-            Assert.Less(ry, rx, "explosion_range ellipse is wider than tall (314x238)");
+            Assert.Less(radii.y, radii.x, "explosion_range ellipse is wider than tall");
 
-            Vector2 center = new Vector2(2.5f, 5f);
+            GlassVec2 cuv = m_Board.Mapping.ToUnity(new GlassVec2(0f, 0f));
+            Vector2 center = new Vector2(cuv.X, cuv.Y);
+            GlassVec2 centerPhys = m_Board.Mapping.ToPhysics(new GlassVec2(center.x, center.y));
             m_Board.Settings.BombBlastForce = 4.5f;
 
-            MergeElement innerA = m_Board.SpawnElement(2, center + new Vector2(0.2f, 0f));
-            MergeElement innerB = m_Board.SpawnElement(3, center + new Vector2(0f, 1f));
-            Vector2 innerBPos = center + new Vector2(0f, ry + GetCupRadius(innerB) - 0.02f);
-            innerB.transform.position = innerBPos;
-            innerB.Body.position = innerBPos;
+            GlassBody t2t = GlassBody.Create(0, 2, default(GlassVec2), default(GlassVec2), 1f);
+            float cupR2U = t2t.RimRadius * m_Board.Mapping.UnityPerPhysics;
 
-            MergeElement lightOuter = m_Board.SpawnElement(1, center + new Vector2(1.5f * rx, 0f));
-            MergeElement heavyOuter = m_Board.SpawnElement(10, center + new Vector2(0f, 1f));
-            float heavyR = GetCupRadius(heavyOuter);
-            float heavyY = (ry + heavyR + 2f * ry) * 0.5f; // midpoint between inner clear boundary and outer ellipse boundary
-            heavyOuter.transform.position = center + new Vector2(0f, heavyY);
-            heavyOuter.Body.position = heavyOuter.transform.position;
+            MergeElement innerA = m_Board.SpawnElement(2, center + new Vector2(0.1f, 0f));
+            MergeElement innerB = m_Board.SpawnElement(2, center + new Vector2(0f, radii.y + cupR2U - 0.03f));
 
-            // Outside the outer ellipse vertically (norm > 1), but still inside a circle of radius 2*rx — proves elliptical bounds
-            float beyondOuterEllipseY = 2f * ry + 0.05f;
-            Assert.Less(beyondOuterEllipseY, 2f * rx, "test point lies inside circle radius 2*rx for shape check");
-            MergeElement beyondEllipseButInCircle = m_Board.SpawnElement(1, center + new Vector2(0f, beyondOuterEllipseY));
-            MergeElement farCup = m_Board.SpawnElement(1, center + new Vector2(2.2f * rx, 0f));
-            Physics2D.SyncTransforms();
+            // Outer circle used by _sim.ApplyRadialImpulse: radius = max(rx, ry)*2 in Unity mapped to physics.
+            float outerRadiusPhys = Mathf.Max(radii.x, radii.y) * 2f * m_Board.Mapping.PhysicsPerUnity;
+            GlassBoardMapping map = m_Board.Mapping;
+            float heavyRim = GlassTierCatalog.Get(10).RimRadius;
+            float heavyShiftX = Mathf.Abs(GlassBody.Create(0, 10, default(GlassVec2), default(GlassVec2), 1f).FootShift.X);
+            float innerClearBoundPhys = (radii.x + heavyRim * map.UnityPerPhysics) * map.PhysicsPerUnity + heavyShiftX;
+            float dOutPhys = (innerClearBoundPhys + outerRadiusPhys) * 0.5f;
 
-            float lightDist = Vector2.Distance(lightOuter.transform.position, center);
-            float heavyDist = Vector2.Distance(heavyOuter.transform.position, center);
-            Assert.Greater(lightDist, rx + GetCupRadius(lightOuter), "lightOuter is outside its inner clear ellipse");
+            MergeElement lightOuter = GlassBoardTestDriver.SpawnAtFootCenter(m_Board, 1, centerPhys + new GlassVec2(dOutPhys, 0f));
+            MergeElement heavyOuter = GlassBoardTestDriver.SpawnAtFootCenter(m_Board, 10, centerPhys + new GlassVec2(-dOutPhys, 0f));
+            MergeElement outsideOuter = GlassBoardTestDriver.SpawnAtFootCenter(
+                m_Board, 1, centerPhys + new GlassVec2(outerRadiusPhys + 1f, 0f));
+
+            // Verify placements relative to Explode's inner clear ellipse in mapped Position space.
+            AssertOutsideInnerEllipse(m_Board, lightOuter, center, radii);
+            AssertOutsideInnerEllipse(m_Board, heavyOuter, center, radii);
 
             int explodedArgs = -1;
             m_Board.BombExploded += count => explodedArgs = count;
@@ -531,38 +523,186 @@ namespace JuiceZuneloCash.Tests
             Assert.IsTrue(innerA == null, "inner cup A cleared");
             Assert.IsTrue(innerB == null, "inner cup B on vertical ellipse inner boundary cleared");
             Assert.AreEqual(2, explodedArgs, "BombExploded reports inner ellipse destroyed count");
-            Assert.IsNotNull(lightOuter);
-            Assert.IsNotNull(heavyOuter);
-            Assert.IsNotNull(beyondEllipseButInCircle.gameObject, "cup outside outer ellipse vertically not affected");
-            Assert.AreEqual(Vector2.zero, beyondEllipseButInCircle.Body.velocity, "cup outside outer ellipse receives no push");
+            Assert.IsTrue(lightOuter != null && heavyOuter != null && outsideOuter != null);
 
-            Vector2 expectedLightDir = ((Vector2)lightOuter.transform.position - center).normalized;
-            float lightNorm = lightDist / (2f * rx);
-            float expectedLightSpeed = (1f - lightNorm) * m_Board.Settings.BombBlastForce / Mathf.Max(0.2f, lightOuter.Body.mass);
-            Assert.AreEqual(expectedLightSpeed, lightOuter.Body.velocity.magnitude, 0.001f, "outer speed uses normalized elliptical distance falloff");
-            Assert.Less(Vector2.Angle(expectedLightDir, lightOuter.Body.velocity), 0.5f, "outer velocity is radial");
+            float forcePhys = m_Board.Settings.BombBlastForce * m_Board.Mapping.PhysicsPerUnity;
+            AssertRadialVelocityMatches(m_Board, lightOuter, centerPhys, outerRadiusPhys, forcePhys);
+            AssertRadialVelocityMatches(m_Board, heavyOuter, centerPhys, outerRadiusPhys, forcePhys);
+            AssertRadialVelocityMatches(m_Board, outsideOuter, centerPhys, outerRadiusPhys, forcePhys);
 
-            float heavyNorm = heavyDist / (2f * ry);
-            float expectedHeavySpeed = (1f - heavyNorm) * m_Board.Settings.BombBlastForce / Mathf.Max(0.2f, heavyOuter.Body.mass);
-            Assert.AreEqual(expectedHeavySpeed, heavyOuter.Body.velocity.magnitude, 0.001f, "heavy outer cup velocity formula");
-            Assert.Less(heavyOuter.Body.velocity.magnitude, lightOuter.Body.velocity.magnitude, "heavier cup accelerates less at same normalized elliptical distance");
-            Assert.AreEqual(Vector2.zero, farCup.Body.velocity, "cup beyond outer ellipse horizontally not pushed");
-
-            Vector2 outer = new Vector2(2f * rx, 2f * ry);
-            Vector2 zeroDir = BoardController.ComputeOuterBlastVelocity(center, center, outer, m_Board.Settings.BombBlastForce, 0.53f);
-            Assert.IsFalse(float.IsNaN(zeroDir.x) || float.IsNaN(zeroDir.y), "zero distance produces no NaN");
-            Assert.AreEqual(m_Board.Settings.BombBlastForce / 0.53f, zeroDir.magnitude, 0.001f, "zero distance still uses safe direction and falloff 1");
-
-            Vector2 lowMass = BoardController.ComputeOuterBlastVelocity(center + Vector2.right, center, outer, m_Board.Settings.BombBlastForce, 0.05f);
-            float expectedLowMass = (1f - 1f / outer.x) * (m_Board.Settings.BombBlastForce / 0.2f);
-            Assert.AreEqual(expectedLowMass, lowMass.magnitude, 0.001f, "mass denominator clamped at 0.2");
-            Assert.AreEqual(Vector2.zero, BoardController.ComputeOuterBlastVelocity(center + Vector2.up * (2f * ry + 0.05f), center, outer, 4.5f, 1f), "beyond outer ellipse vertically yields zero velocity");
+            m_Board.Simulation.TryGetBody(lightOuter.PhysicsHandle, out GlassBody lightBody);
+            m_Board.Simulation.TryGetBody(heavyOuter.PhysicsHandle, out GlassBody heavyBody);
+            m_Board.Simulation.TryGetBody(outsideOuter.PhysicsHandle, out GlassBody outsideBody);
+            Assert.Greater(lightBody.Velocity.Length, 0.1f, "light cup received outward impulse");
+            Assert.Greater(lightBody.Velocity.Length, heavyBody.Velocity.Length,
+                "at equal FootCenter distance heavier cup accelerates less due to larger Heft");
+            Assert.AreEqual(0f, outsideBody.Velocity.Length, 1e-4f, "cup beyond outer circle gets zero push");
         }
 
-        private static float GetCupRadius(MergeElement cup)
+        private static void AssertOutsideInnerEllipse(BoardController board, MergeElement cup, Vector2 center, Vector2 radii)
         {
-            Vector2 extents = cup.Collider.bounds.extents;
-            return Mathf.Max(extents.x, extents.y);
+            board.Simulation.TryGetBody(cup.PhysicsHandle, out GlassBody b);
+            Vector3 rootPos = cup.transform.position;
+            Vector2 posU = new Vector2(rootPos.x, rootPos.y);
+            float cupR = b.RimRadius * board.Mapping.UnityPerPhysics;
+            float nx = (posU.x - center.x) / (radii.x + cupR);
+            float ny = (posU.y - center.y) / (radii.y + cupR);
+            Assert.Greater(nx * nx + ny * ny, 1f, "outer cup placed outside its inner clear ellipse");
+        }
+
+        [Test]
+        public void PairFootprintHighSpeedFlightsKeepViewRootInsideTableEdges()
+        {
+            m_Board.Settings.UseCapsuleCollision = false;
+            MergeElement probe = m_Board.SpawnElement(1, m_Board.ShooterPosition);
+            Assert.IsNotNull(probe);
+            Assert.AreEqual(GlassCollisionMode.PairFootprint, m_Board.Simulation.CollisionMode);
+
+            int[] tiers = { 1, 5, 10 };
+            float[] xOffsets = { -1.2f, 0f, 1.2f };
+            var cups = new System.Collections.Generic.List<MergeElement>();
+            foreach (int tier in tiers)
+            {
+                foreach (float xOff in xOffsets)
+                {
+                    Vector2 spawnPos = m_Board.ShooterPosition + new Vector2(xOff, 1.5f);
+                    MergeElement cup = m_Board.SpawnElement(tier, spawnPos);
+                    Assert.IsNotNull(cup);
+                    m_Board.Simulation.TryGetSlot(cup.PhysicsHandle, out int slot);
+                    m_Board.Simulation.GetBodyRef(slot).NoFuse = true;
+                    GlassBoardTestDriver.SetKernelVelocityPhys(m_Board, cup.PhysicsHandle,
+                        new GlassVec2(xOff * 15f, 44f));
+                    cups.Add(cup);
+                }
+            }
+
+            GlassBoardTestDriver.Step(m_Board, 200);
+            TableGeometry table = m_Board.Simulation.Table;
+            float farRailUnityY = m_Board.Mapping.ToUnity(table.EdgeStart[0]).Y;
+
+            foreach (MergeElement cup in cups)
+            {
+                Assert.IsNotNull(cup, "no cup merged away during flight check");
+                Vector3 rootPos = cup.transform.position;
+                GlassVec2 rootPhys = m_Board.Mapping.ToPhysics(new GlassVec2(rootPos.x, rootPos.y));
+                for (int e = 0; e < 4; e++)
+                {
+                    float depth = table.DepthBehindEdge(rootPhys, e);
+                    Assert.GreaterOrEqual(depth, 0f, $"view root (贴图底) inside table edge {e} for tier {cup.Tier}, got {depth}");
+                }
+                Assert.Less(rootPos.y, farRailUnityY, "view root/贴图底 stays below far rail Unity Y (not over table top edge)");
+            }
+        }
+
+        [Test]
+        public void PairFootprintViewRootMatchesFootCenterAndDoesNotDriftDuringGrowth()
+        {
+            m_Board.Settings.UseCapsuleCollision = false;
+            Vector2[] positions = { new Vector2(1.2f, 3.2f), new Vector2(3.8f, 4.8f), new Vector2(2.0f, 5.8f) };
+            int[] tiers = { 1, 5, 10 };
+            for (int i = 0; i < tiers.Length; i++)
+            {
+                MergeElement cup = m_Board.SpawnElement(tiers[i], positions[i]);
+                m_Board.Simulation.TryGetSlot(cup.PhysicsHandle, out int slot);
+                m_Board.Simulation.GetBodyRef(slot).NoFuse = true;
+            }
+
+            for (int i = 0; i < m_Board.Simulation.BodyCount; i++)
+            {
+                GlassBody b = m_Board.Simulation.GetBodyAt(i);
+                MergeElement view = FindCupViewByHandle(b.Handle);
+                Assert.IsNotNull(view);
+                GlassVec2 expectedU = m_Board.Mapping.ToUnity(b.FootCenter);
+                Assert.AreEqual(expectedU.X, view.transform.position.x, 1e-4f, "view root X equals FootCenter mapping");
+                Assert.AreEqual(expectedU.Y, view.transform.position.y, 1e-4f, "view root Y equals FootCenter mapping");
+            }
+
+            for (int i = 0; i < m_Board.Simulation.BodyCount; i++)
+            {
+                GlassBody b = m_Board.Simulation.GetBodyAt(i);
+                b.Growth = 0f;
+                b.Velocity = default(GlassVec2);
+                m_Board.Simulation.SetBodyAt(i, b);
+            }
+
+            Vector3[] startRoots = new Vector3[m_Board.Simulation.BodyCount];
+            for (int i = 0; i < m_Board.Simulation.BodyCount; i++)
+            {
+                startRoots[i] = FindCupViewByHandle(m_Board.Simulation.GetBodyAt(i).Handle).transform.position;
+            }
+
+            for (int step = 0; step < 15; step++)
+            {
+                GlassBoardTestDriver.Step(m_Board, 1);
+                for (int i = 0; i < m_Board.Simulation.BodyCount; i++)
+                {
+                    MergeElement view = FindCupViewByHandle(m_Board.Simulation.GetBodyAt(i).Handle);
+                    Vector3 delta = view.transform.position - startRoots[i];
+                    Assert.Less(Vector3.Magnitude(delta), 1e-4f, $"view root stationary across Growth 0->1 at step {step}");
+                }
+            }
+        }
+
+        [Test]
+        public void PairFootprintLaunchSpawnsAtExpectedPositionWithoutJump()
+        {
+            m_Board.Settings.UseCapsuleCollision = false;
+            m_Board.SpawnElement(4, m_Board.ShooterPosition);
+            m_Board.ClearBoard();
+            Assert.AreEqual(0, m_Board.AliveCount);
+
+            Vector2 expectedRoot = m_Board.ShooterPosition + Vector2.up * 0.05f;
+            m_Board.Launch();
+
+            MergeElement launched = FindOnlyAliveCup();
+            Assert.IsNotNull(launched);
+            Assert.AreEqual(expectedRoot.x, launched.transform.position.x, 1e-4f, "launched view root X matches expected launch X immediately");
+            Assert.AreEqual(expectedRoot.y, launched.transform.position.y, 1e-4f, "launched view root Y matches expected launch Y immediately");
+            Assert.AreEqual(m_Board.ShooterPosition.x, launched.transform.position.x, 1e-4f, "launched view X equals ShooterPosition.x");
+
+            m_Board.Simulation.TryGetBody(launched.PhysicsHandle, out GlassBody b);
+            Assert.AreEqual(expectedRoot.x, m_Board.Mapping.ToUnity(b.FootCenter).X, 1e-4f, "FootCenter maps to expected launch root X");
+            Assert.AreEqual(expectedRoot.y, m_Board.Mapping.ToUnity(b.FootCenter).Y, 1e-4f, "FootCenter maps to expected launch root Y");
+        }
+
+        private MergeElement FindCupViewByHandle(int handle)
+        {
+            foreach (MergeElement view in m_BoardObject.GetComponentsInChildren<MergeElement>(false))
+            {
+                if (view != null && view.PhysicsHandle == handle) return view;
+            }
+            return null;
+        }
+
+        private MergeElement FindOnlyAliveCup()
+        {
+            MergeElement found = null;
+            foreach (MergeElement view in m_BoardObject.GetComponentsInChildren<MergeElement>(false))
+            {
+                if (view == null || !view.IsAlive) continue;
+                Assert.IsNull(found, "expected exactly one alive cup");
+                found = view;
+            }
+            return found;
+        }
+
+        private static void AssertRadialVelocityMatches(BoardController board, MergeElement cup, GlassVec2 centerPhys, float outerRadiusPhys, float forcePhys)
+        {
+            board.Simulation.TryGetBody(cup.PhysicsHandle, out GlassBody b);
+            GlassVec2 anchor = board.Simulation.CollisionMode == GlassCollisionMode.Capsule
+                ? board.Simulation.GetCapsuleCenter(in b)
+                : b.FootCenter;
+            GlassVec2 d = anchor - centerPhys;
+            float dist = d.Length;
+            Vector2 expected = Vector2.zero;
+            if (dist <= outerRadiusPhys && dist > 1e-5f)
+            {
+                float mag = (1f - dist / outerRadiusPhys) * forcePhys / b.Heft;
+                expected = new Vector2(d.X / dist * mag, d.Y / dist * mag);
+            }
+
+            Assert.AreEqual(expected.x, b.Velocity.X, 1e-3f, "kernel impulse dx component");
+            Assert.AreEqual(expected.y, b.Velocity.Y, 1e-3f, "kernel impulse dy component");
         }
 
         private static float AverageGreenBlue(FailWarningState state, bool green)
@@ -609,74 +749,10 @@ namespace JuiceZuneloCash.Tests
         {
             foreach (BombBehaviour b in m_BoardObject.GetComponentsInChildren<BombBehaviour>())
             {
-                if (b != null) return b;
+                if (b != null && !b.IsExploded) return b;
             }
 
             return null;
-        }
-
-        private static void InvokeBombUpdate(BombBehaviour bomb)
-        {
-            typeof(BombBehaviour).GetMethod("Update", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(bomb, null);
-        }
-
-        private static void SetHorizontalColliderGap(MergeElement a, MergeElement b, float desiredGap)
-        {
-            b.transform.position = a.transform.position + Vector3.right;
-            b.Body.position = b.transform.position;
-            Physics2D.SyncTransforms();
-            for (int i = 0; i < 5; i++)
-            {
-                float current = Physics2D.Distance(a.Collider, b.Collider).distance;
-                Vector3 p = b.transform.position;
-                p.x -= current - desiredGap;
-                b.transform.position = p;
-                b.Body.position = p;
-                Physics2D.SyncTransforms();
-            }
-        }
-
-        private static void SetCenterDistance(MergeElement a, MergeElement b, float distance)
-        {
-            Vector3 pos = a.transform.position + Vector3.up * distance;
-            b.transform.position = pos;
-            b.Body.position = pos;
-            Physics2D.SyncTransforms();
-        }
-
-        private static void PlaceCupBottom(MergeElement cup, float bottomY, Vector2 velocity)
-        {
-            Physics2D.SyncTransforms();
-            float belowRoot = cup.transform.position.y - cup.Bottom;
-            Vector2 rootPos = new Vector2(2.7f, bottomY + belowRoot);
-            cup.transform.position = rootPos;
-            cup.Body.position = rootPos;
-            cup.Body.velocity = velocity;
-            Physics2D.SyncTransforms();
-        }
-
-        private void InvokeFixedUpdate()
-        {
-            typeof(BoardController).GetMethod("FixedUpdate", BindingFlags.Instance | BindingFlags.NonPublic)
-                .Invoke(m_Board, null);
-        }
-
-        private void InvokeFailDetection(float deltaTime)
-        {
-            typeof(BoardController).GetMethod("UpdateFailDetection", BindingFlags.Instance | BindingFlags.NonPublic)
-                .Invoke(m_Board, new object[] { deltaTime });
-        }
-
-        private void InvokeBoardFail()
-        {
-            typeof(BoardController).GetMethod("Fail", BindingFlags.Instance | BindingFlags.NonPublic)
-                .Invoke(m_Board, null);
-        }
-
-        private void RunMergeQueue()
-        {
-            typeof(BoardController).GetMethod("ProcessMergeQueue", BindingFlags.Instance | BindingFlags.NonPublic)
-                .Invoke(m_Board, null);
         }
     }
 }

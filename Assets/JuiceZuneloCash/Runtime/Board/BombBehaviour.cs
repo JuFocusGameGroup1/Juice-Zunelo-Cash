@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using JuiceZuneloCash.Runtime.Art;
 using UnityEngine;
 
@@ -42,15 +41,16 @@ namespace JuiceZuneloCash.Runtime.Board
     [RequireComponent(typeof(CircleCollider2D))]
     public sealed class BombBehaviour : MonoBehaviour
     {
-        private readonly List<MergeElement> _struck = new List<MergeElement>();
-
         private BoardController _board;
+        public int PhysicsHandle { get; set; }
         private Rigidbody2D _body;
         private float _explosionRadius;
         private Vector2 _rangeSpriteSize = Vector2.one;
         private BombFuseTimer _fuse;
         private SpriteRenderer _rangeRenderer;
         private BoardVfxEffect _fuseGlow;
+        private SpriteRenderer _visualRenderer;
+        private Vector3 _visualBaseScale = Vector3.one;
         private bool _exploded;
 
         public BoardVfxEffect FuseGlow => _fuseGlow;
@@ -59,26 +59,32 @@ namespace JuiceZuneloCash.Runtime.Board
 
         public Vector2 Position => transform.position;
 
+        public bool IsExploded => _exploded;
+
         public BombFuseTimer Fuse => _fuse;
 
         public SpriteRenderer RangeRenderer => _rangeRenderer;
 
-        public void Setup(BoardController board, GameArt art, PhysicsMaterial2D physicsMaterial)
+        public void Setup(BoardController board, GameArt art)
         {
             _board = board;
             _explosionRadius = board.Settings.BombExplosionRadius;
             _fuse = new BombFuseTimer(board.Settings.BombFuseSeconds, board.Settings.BombBoomLeadSeconds);
             _body = GetComponent<Rigidbody2D>();
-            _body.gravityScale = 0f;
-            _body.drag = 0f;
-            _body.interpolation = RigidbodyInterpolation2D.Interpolate;
-            _body.collisionDetectionMode = CollisionDetectionMode2D.Continuous;
-            _body.freezeRotation = true;
-            _body.sharedMaterial = physicsMaterial;
+            if (_body != null)
+            {
+                _body.gravityScale = 0f;
+                _body.drag = 0f;
+                _body.velocity = Vector2.zero;
+                _body.simulated = false;
+            }
 
             CircleCollider2D collider = GetComponent<CircleCollider2D>();
-            collider.sharedMaterial = physicsMaterial;
-            collider.radius = 0.5f;
+            if (collider != null)
+            {
+                collider.radius = 0.5f;
+                collider.enabled = false;
+            }
 
             Sprite sprite = art != null ? art.ItemIcon(1) : null;
             var visual = new GameObject("Visual");
@@ -89,7 +95,10 @@ namespace JuiceZuneloCash.Runtime.Board
             float bodyScale = board.Settings.BombRadius * 2f;
             transform.localScale = new Vector3(bodyScale, bodyScale, 1f);
             float sliceWidth = sprite != null ? GameArt.DesignSize(sprite).x / BoardSettings.PixelsPerUnit : 1f;
-            visual.transform.localScale = new Vector3(1f / Mathf.Max(0.01f, sliceWidth), 1f / Mathf.Max(0.01f, sliceWidth), 1f);
+            float visualScale = 1f / Mathf.Max(0.01f, sliceWidth);
+            visual.transform.localScale = new Vector3(visualScale, visualScale, 1f);
+            _visualRenderer = renderer;
+            _visualBaseScale = visual.transform.localScale;
             if (board.Vfx != null)
             {
                 _fuseGlow = board.Vfx.AttachFuseGlow(visual.transform);
@@ -104,21 +113,6 @@ namespace JuiceZuneloCash.Runtime.Board
             _rangeSpriteSize = _rangeRenderer.sprite != null ? _rangeRenderer.sprite.bounds.size : new Vector2(1.7f, 1.7f);
             _rangeRenderer.enabled = true;
             UpdateRangeRingVisual(0f);
-        }
-
-        private void OnCollisionEnter2D(Collision2D collision)
-        {
-            if (_exploded || _board == null || !_board.Settings.BombStrikeClearOnTouch)
-            {
-                return;
-            }
-
-            MergeElement element = collision.collider.GetComponentInParent<MergeElement>();
-            if (element != null && element.IsAlive && !_struck.Contains(element))
-            {
-                element.MarkMerging();
-                _struck.Add(element);
-            }
         }
 
         private void Update()
@@ -139,16 +133,6 @@ namespace JuiceZuneloCash.Runtime.Board
                 return;
             }
 
-            for (int i = 0; i < _struck.Count; i++)
-            {
-                if (_struck[i] != null)
-                {
-                    _board.RemoveElement(_struck[i]);
-                }
-            }
-
-            _struck.Clear();
-
             if (_fuse.Tick(deltaTime))
             {
                 Explode();
@@ -156,6 +140,34 @@ namespace JuiceZuneloCash.Runtime.Board
             }
 
             UpdateRangeRingVisual(Time.time);
+            UpdateFuseLeadVisual();
+        }
+
+        /// <summary>引信最后 LeadSeconds（默认 0.5s）预警窗口：炸弹膨胀抖动并橙红闪，给玩家即将爆炸的提示。</summary>
+        private void UpdateFuseLeadVisual()
+        {
+            if (_visualRenderer == null || _fuse == null)
+            {
+                return;
+            }
+
+            if (_fuse.InLeadWindow && !_fuse.Finished)
+            {
+                float leadSpan = Mathf.Max(0.01f, _fuse.LeadSeconds);
+                float remain = Mathf.Clamp01((_fuse.FuseSeconds - _fuse.Elapsed) / leadSpan);
+                float grow = (1f - remain) * 0.14f;
+                float jitter = Mathf.Sin(Time.time * 32f) * 0.06f;
+                float scale = 1f + grow + jitter;
+                Transform visualNode = _visualRenderer.transform;
+                visualNode.localScale = _visualBaseScale * scale;
+                float flash = 0.5f + 0.5f * Mathf.Sin(Time.time * 24f);
+                _visualRenderer.color = Color.Lerp(new Color(1f, 0.55f, 0.4f, 1f), Color.white, flash);
+            }
+            else
+            {
+                _visualRenderer.transform.localScale = _visualBaseScale;
+                _visualRenderer.color = Color.white;
+            }
         }
 
         private void UpdateRangeRingVisual(float time)
@@ -197,19 +209,24 @@ namespace JuiceZuneloCash.Runtime.Board
                 _rangeRenderer.enabled = false;
             }
 
+            Vector2 blastPosition = _board != null ? _board.GetSimUnityPosition(PhysicsHandle, transform.position) : transform.position;
             if (_board != null)
             {
                 _board.NotifyBombGone(this);
-                _board.Explode(transform.position, _explosionRadius);
+                _board.RemoveBombFromSimulation(PhysicsHandle);
+                _board.Explode(blastPosition, _explosionRadius);
             }
 
-            if (Application.isPlaying)
+            if (this != null && gameObject != null)
             {
-                Destroy(gameObject);
-            }
-            else
-            {
-                DestroyImmediate(gameObject);
+                if (Application.isPlaying)
+                {
+                    Destroy(gameObject);
+                }
+                else
+                {
+                    DestroyImmediate(gameObject);
+                }
             }
         }
 

@@ -7,10 +7,12 @@ namespace JuiceZuneloCash.Runtime.Board
     {
         private static readonly Vector3 FuseWorldOffset = new Vector3(0f, 0.23f, -0.02f);
         private const float FuseWorldScale = 0.7f;
+        private const string MergeBurstAssetPath = "Assets/JuiceZuneloCash/ABResources/Board/VFX/MergeBurst.prefab";
 
         [SerializeField] private BoardVfxEffect _hammerHitPrefab;
         [SerializeField] private BoardVfxEffect _bombDustPrefab;
         [SerializeField] private BoardVfxEffect _fuseGlowPrefab;
+        [SerializeField] private BoardVfxEffect _mergeBurstPrefab;
 
         private readonly Dictionary<BoardVfxEffect, Stack<BoardVfxEffect>> _pool =
             new Dictionary<BoardVfxEffect, Stack<BoardVfxEffect>>();
@@ -25,6 +27,8 @@ namespace JuiceZuneloCash.Runtime.Board
         public BoardVfxEffect BombDustPrefab => _bombDustPrefab;
 
         public BoardVfxEffect FuseGlowPrefab => _fuseGlowPrefab;
+
+        public BoardVfxEffect MergeBurstPrefab => _mergeBurstPrefab;
 
         public int ActiveEffectCount => _active.Count;
 
@@ -44,9 +48,16 @@ namespace JuiceZuneloCash.Runtime.Board
 
         public void Configure(BoardVfxEffect hammerHit, BoardVfxEffect bombDust, BoardVfxEffect fuseGlow)
         {
+            Configure(hammerHit, bombDust, fuseGlow, _mergeBurstPrefab);
+        }
+
+        public void Configure(BoardVfxEffect hammerHit, BoardVfxEffect bombDust, BoardVfxEffect fuseGlow,
+            BoardVfxEffect mergeBurst)
+        {
             _hammerHitPrefab = hammerHit;
             _bombDustPrefab = bombDust;
             _fuseGlowPrefab = fuseGlow;
+            _mergeBurstPrefab = mergeBurst;
         }
 
         public BoardVfxEffect PlayHammerHit(Vector2 position, int tier)
@@ -57,6 +68,22 @@ namespace JuiceZuneloCash.Runtime.Board
         public BoardVfxEffect PlayBombDust(Vector2 position, float radius)
         {
             return Play(_bombDustPrefab, position, Color.white, Mathf.Max(0.1f, radius) * 0.75f);
+        }
+
+        public BoardVfxEffect PlayMergeBurst(Vector2 position, int sourceTier, float scale)
+        {
+            if (_mergeBurstPrefab == null)
+            {
+#if UNITY_EDITOR
+                _mergeBurstPrefab = UnityEditor.AssetDatabase.LoadAssetAtPath<BoardVfxEffect>(MergeBurstAssetPath);
+#endif
+            }
+            if (_mergeBurstPrefab == null)
+            {
+                return null;
+            }
+
+            return Play(_mergeBurstPrefab, position, MergeVfxPalette.Get(sourceTier), scale);
         }
 
         public BoardVfxEffect AttachFuseGlow(Transform parent)

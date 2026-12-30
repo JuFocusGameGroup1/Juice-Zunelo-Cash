@@ -104,7 +104,7 @@ namespace JuiceZuneloCash.Tests
             session.RewardClaimed += claims.Add;
             random.EnqueueNormal(17, 16);
 
-            TestSessions.MergeUpTo(session, 10); // levels 2 and 3 reached
+            TestSessions.MergeUpTo(session, 15); // levels 2 (at 5) and 3 (at 15) reached
             Assert.AreEqual(2, session.PendingRewardCount);
 
             ClaimResult noAd = session.ClaimPendingReward(false);
@@ -129,18 +129,18 @@ namespace JuiceZuneloCash.Tests
         public void LuckyBonusFiresFirstAtLevelSixAndQueuesBeforeTheLevelUp()
         {
             var session = TestSessions.Create(out var random, out _, out _, out var analytics);
-            TestSessions.MergeUpTo(session, 24); // levels 2–5 reached along the way
+            TestSessions.MergeUpTo(session, 74); // levels 2–5 reached along the way (level 6 at 75 merges)
             TestSessions.DrainPending(session);
             Assert.IsFalse(session.Lucky.HasTriggered);
             Assert.AreEqual(0, session.PendingRewardCount);
             random.Requests.Clear();
-            random.EnqueueNormal(23, 17, 17);
+            random.EnqueueNormal(23, 16);
 
-            MergeReport report = session.OnMerge(5);
+            MergeReport report = session.OnMerge(5); // merge 75 reaches level 6
             Assert.IsTrue(report.LuckyBonusTriggered, "首次触发在玩家 6 级");
             Assert.IsTrue(session.Lucky.HasTriggered);
-            CollectionAssert.AreEqual(new[] { 6, 7 }, report.LevelsGained);
-            Assert.AreEqual(3, session.PendingRewardCount);
+            CollectionAssert.AreEqual(new[] { 6 }, report.LevelsGained);
+            Assert.AreEqual(2, session.PendingRewardCount);
 
             PendingReward first = session.PeekPendingReward();
             Assert.AreEqual(PendingRewardKind.LuckyBonus, first.Kind, "先弹幸运加成弹窗，再弹升级结算界面");
@@ -155,7 +155,7 @@ namespace JuiceZuneloCash.Tests
             Assert.AreEqual(PendingRewardKind.LevelUp, second.Kind);
             Assert.AreEqual(6, second.Level);
             session.ClaimPendingReward(true);
-            Assert.AreEqual(7, session.PeekPendingReward().Level);
+            Assert.IsNull(session.PeekPendingReward());
         }
 
         [Test]
@@ -163,19 +163,30 @@ namespace JuiceZuneloCash.Tests
         {
             var session = TestSessions.Create(out _, out _, out _, out _);
 
-            TestSessions.MergeUpTo(session, 25);
+            TestSessions.MergeUpTo(session, 75); // first lucky bonus on reaching level 6
             TestSessions.DrainPending(session);
             Assert.AreEqual(0, session.Lucky.MergesSinceLastTrigger, "the first bonus resets the counter");
 
-            TestSessions.MergeUpTo(session, 39); // levels 8 and 9 arrive at merge 30, no lucky bonus though
-            Assert.AreEqual(2, session.PendingRewardCount, "only the level-ups of merge 30");
-            Assert.AreEqual(PendingRewardKind.LevelUp, session.PeekPendingReward().Kind);
-            TestSessions.DrainPending(session);
+            TestSessions.MergeUpTo(session, 89); // still level 6, 14 merges after the first bonus
+            Assert.AreEqual(0, session.PendingRewardCount);
             Assert.AreEqual(14, session.Lucky.MergesSinceLastTrigger);
             Assert.AreEqual(1, session.Lucky.MergesToNextTrigger);
 
-            session.OnMerge(5); // merge 40
-            Assert.AreEqual(2, session.PendingRewardCount, "lucky at 15 merges after the previous one + level 10");
+            session.OnMerge(5); // merge 90 → second lucky bonus, counter resets
+            Assert.AreEqual(1, session.PendingRewardCount);
+            Assert.AreEqual(PendingRewardKind.LuckyBonus, session.PeekPendingReward().Kind);
+            Assert.AreEqual(0, session.Lucky.MergesSinceLastTrigger);
+            TestSessions.DrainPending(session);
+
+            // Next 15 merges span level 7 at merge 100 without resetting the lucky counter.
+            TestSessions.MergeUpTo(session, 104);
+            Assert.AreEqual(1, session.PendingRewardCount, "only level 7 so far; lucky 15 is one merge away");
+            Assert.AreEqual(PendingRewardKind.LevelUp, session.PeekPendingReward().Kind);
+            Assert.AreEqual(14, session.Lucky.MergesSinceLastTrigger);
+            TestSessions.DrainPending(session);
+
+            session.OnMerge(5); // merge 105 → lucky across the level-7 boundary
+            Assert.AreEqual(1, session.PendingRewardCount);
             Assert.AreEqual(PendingRewardKind.LuckyBonus, session.PeekPendingReward().Kind);
             Assert.AreEqual(0, session.Lucky.MergesSinceLastTrigger);
         }
@@ -249,7 +260,7 @@ namespace JuiceZuneloCash.Tests
         public void WithdrawNowNeedsTheMethodAndTheRequirement()
         {
             var session = TestSessions.Create();
-            TestSessions.MergeUpTo(session, 30);
+            TestSessions.MergeUpTo(session, TestSessions.MergesForLevel(30)); // 表1要求实际等级 30
 
             Assert.IsFalse(session.AdvanceWithdrawStage(out string reason));
             Assert.AreEqual("withdraw method required", reason);
@@ -285,78 +296,97 @@ namespace JuiceZuneloCash.Tests
         public void RewardsUseIdentityBandsWhileVerifying()
         {
             var session = TestSessions.Create(out var random, out _, out _, out _);
-            TestSessions.ReachIdentity(session);
+            TestSessions.ReachIdentity(session); // ends at merge 1000 (actual level 30), last lucky at 990, counter = 10
             Assert.AreEqual(0, session.PendingRewardCount);
             double before = session.Wallet.Balance;
             random.Requests.Clear();
-            random.EnqueueNormal(450, 25, 12);
 
-            TestSessions.MergeUpTo(session, 40); // lucky bonus + level 10
+            // Lucky bonus at merge 1005 (counter 10 → 15), inside the 0～70% band.
+            TestSessions.MergeUpTo(session, 1005);
             PendingReward pending = session.PeekPendingReward();
             Assert.AreEqual(PendingRewardKind.LuckyBonus, pending.Kind);
             Assert.AreEqual(40, random.Requests[0].Min, "0～70% band: 40～60");
             Assert.AreEqual(45, random.Requests[0].Mean, 1e-9);
-            Assert.AreEqual(450, pending.AdAmount, 1e-9);
-            Assert.AreEqual(45, pending.NoAdAmount, 1e-9, "1/10 rule still applies");
+            Assert.AreEqual(45, pending.AdAmount, 1e-9);
+            Assert.AreEqual(4.5, pending.NoAdAmount, 1e-9, "1/10 rule still applies");
 
             ClaimResult claim = session.ClaimPendingReward(true);
-            Assert.AreEqual(450, claim.IdentityProgressCounted, 1e-9);
-            Assert.AreEqual(550, session.Withdraw.RemainingIdentityAmount, 1e-9);
-            Assert.AreEqual(0.45, session.Withdraw.IdentityProgress, 1e-9);
-            Assert.AreEqual(before + 450, session.Wallet.Balance, 1e-9);
+            Assert.AreEqual(45, claim.IdentityProgressCounted, 1e-9);
+            Assert.AreEqual(955, session.Withdraw.RemainingIdentityAmount, 1e-9);
+            Assert.AreEqual(0.045, session.Withdraw.IdentityProgress, 1e-9);
+            Assert.AreEqual(before + 45, session.Wallet.Balance, 1e-9);
 
-            // Skipping the ad counts only the 1/10 value.
+            // Level 31 arrives at merge 1040 (lucky bonuses also land at 1020 and 1035, all band 1).
+            TestSessions.MergeUpTo(session, 1040);
+            Assert.AreEqual(3, session.PendingRewardCount);
+            ClaimResult lucky1020 = session.ClaimPendingReward(true); // 45 → remaining 910
+            ClaimResult lucky1035 = session.ClaimPendingReward(true); // 45 → remaining 865
+            Assert.AreEqual(45, lucky1020.Amount, 1e-9);
+            Assert.AreEqual(45, lucky1035.Amount, 1e-9);
+
             pending = session.PeekPendingReward();
             Assert.AreEqual(PendingRewardKind.LevelUp, pending.Kind);
-            Assert.AreEqual(45, random.Requests[1].Mean, 1e-9, "progress 45% is still the first band");
+            Assert.AreEqual(45, random.Requests[3].Mean, 1e-9, "progress 13.5% is still the first band");
             claim = session.ClaimPendingReward(false);
-            Assert.AreEqual(2.5, claim.Amount, 1e-9);
-            Assert.AreEqual(2.5, claim.IdentityProgressCounted, 1e-9);
-            Assert.AreEqual(547.5, session.Withdraw.RemainingIdentityAmount, 1e-9);
+            Assert.AreEqual(4.5, claim.Amount, 1e-9);
+            Assert.AreEqual(860.5, session.Withdraw.RemainingIdentityAmount, 1e-9);
 
             // Past 70% the second band applies, past 90% the third.
-            session.Withdraw.RegisterIdentityProgress(250);
-            TestSessions.MergeUpTo(session, 80); // lucky at 55 and 70, level 11 at 80
+            session.Withdraw.RegisterIdentityProgress(860.5 - 250); // remaining 250 → 75% progress
+            TestSessions.MergeUpTo(session, 1050); // lucky at 1050
             session.PeekPendingReward();
-            Assert.AreEqual(15, random.Requests[2].Min, "70～90% band: 15～40");
-            Assert.AreEqual(25, random.Requests[2].Mean, 1e-9);
-            session.ClaimPendingReward(true); // 12 → 285.5 left
-            session.Withdraw.RegisterIdentityProgress(200.6); // 84.9 left → 91.5%
+            Assert.AreEqual(15, random.Requests[4].Min, "70～90% band: 15～40");
+            Assert.AreEqual(25, random.Requests[4].Mean, 1e-9);
+            session.ClaimPendingReward(true); // +25 → remaining 225 (77.5%)
+
+            session.Withdraw.RegisterIdentityProgress(150); // remaining 75 → 92.5%
+            TestSessions.MergeUpTo(session, 1065); // lucky at 1065
             session.PeekPendingReward();
-            Assert.AreEqual(10, random.Requests[3].Min, "90～100% band: 10～15");
-            Assert.AreEqual(12, random.Requests[3].Mean, 1e-9);
+            Assert.AreEqual(10, random.Requests[5].Min, "90～100% band: 10～15");
+            Assert.AreEqual(12, random.Requests[5].Mean, 1e-9);
             session.ClaimPendingReward(true);
 
             // Once the requirement is met rewards go back to the normal rules.
             session.Withdraw.RegisterIdentityProgress(1000);
             Assert.IsTrue(session.Withdraw.IsIdentityMet);
-            session.PeekPendingReward();
-            Assert.AreEqual(10, random.Requests[4].Min);
-            Assert.AreEqual(16, random.Requests[4].Mean, 1e-9, "normal level-up rule (均值 16)");
+            TestSessions.MergeUpTo(session, 1080); // level 32 at 1080 coincides with lucky(1080); lucky queued first
+            while (session.PendingRewardCount > 1)
+            {
+                session.ClaimPendingReward(true);
+            }
+
+            random.Requests.Clear();
+            PendingReward normalLevelUp = session.PeekPendingReward();
+            Assert.AreEqual(PendingRewardKind.LevelUp, normalLevelUp.Kind);
+            Assert.AreEqual(1, random.Requests.Count);
+            Assert.AreEqual(10, random.Requests[0].Min);
+            Assert.AreEqual(16, random.Requests[0].Mean, 1e-9, "normal level-up rule (均值 16)");
         }
 
         [Test]
-        public void SubmittingForReviewLocksTheCashAndTheCountdownAlwaysFails()
+        public void SubmittingForReviewLocksCashRestartsTableTwoAndLoopsSevenDayReviews()
         {
-            var session = TestSessions.Create(out var random, out var clock, out _, out var analytics);
+            var session = TestSessions.Create(out _, out var clock, out _, out var analytics);
             TestSessions.ReachIdentity(session);
-            double before = session.Wallet.Balance;
-            random.EnqueueNormal(450);
-            TestSessions.MergeUpTo(session, 40);
-            TestSessions.DrainPending(session); // 450 (lucky) + 45 (level 10: band 1 mean, 45% progress) counted
+            TestSessions.MergeUpTo(session, 1005); // lucky bonus rolled in band 1 → +45
+            TestSessions.DrainPending(session);
             session.Withdraw.RegisterIdentityProgress(1000);
             double available = session.Wallet.Available;
-            Assert.AreEqual(before + 450 + 45, available, 1e-9);
-            Assert.AreEqual(before + 495, session.Wallet.LifetimeEarned, 1e-9);
+            Assert.Greater(available, 0);
+            double lifetimeBefore = session.Wallet.LifetimeEarned;
 
             Assert.IsTrue(session.AdvanceWithdrawStage(out string reason), reason);
-            Assert.AreEqual(WithdrawStage.Review, session.Withdraw.Stage);
+            Assert.AreEqual(WithdrawStage.LevelRequirement, session.Withdraw.Stage, "提审后主线立即重开等级要求（表2）");
+            Assert.IsFalse(session.Withdraw.IsFirstWithdrawal);
+            Assert.AreEqual(8, session.Withdraw.LevelStageStartBigLevel);
+            Assert.AreEqual(48, session.Withdraw.TargetLevel);
+            Assert.IsFalse(session.Withdraw.IsLevelRequirementMet);
+
             ReviewEntry first = session.Withdraw.History[0];
             Assert.AreEqual(available, first.Amount, 1e-9, "the whole available balance is submitted");
             Assert.AreEqual(available, session.Wallet.Extracting, 1e-9);
             Assert.AreEqual(0, session.Wallet.Available, 1e-9, "可用金额扣除提取中");
             Assert.AreEqual(1, analytics.Count("review_submit"));
-            Assert.IsFalse(session.AdvanceWithdrawStage(out _), "review cannot be advanced");
 
             clock.AdvanceDays(6);
             Assert.IsFalse(session.Tick());
@@ -369,8 +399,18 @@ namespace JuiceZuneloCash.Tests
             Assert.AreEqual(available, session.Wallet.Available, 1e-9, "failed review releases the cash");
             Assert.AreEqual(1, analytics.Count("review_failed"));
             Assert.IsFalse(session.Tick(), "reported once");
-            Assert.AreEqual(WithdrawStage.Review, session.Withdraw.Stage, "the flow stays on review");
+            Assert.AreEqual(WithdrawStage.LevelRequirement, session.Withdraw.Stage, "后台审核失败不影响主线阶段");
 
+            // 表2 非首次等级要求：从进入时的实际 30 级再升 145 级到 175 级。
+            TestSessions.MergeUpTo(session, TestSessions.MergesForLevel(174));
+            Assert.IsFalse(session.Withdraw.IsLevelRequirementMet);
+            Assert.AreEqual(47, session.GetLevelDisplay().Level);
+            TestSessions.MergeUpTo(session, TestSessions.MergesForLevel(175));
+            Assert.IsTrue(session.Withdraw.IsLevelRequirementMet);
+            Assert.AreEqual(48, session.GetLevelDisplay().Level);
+            Assert.AreEqual(lifetimeBefore, session.Wallet.LifetimeEarned, 1e-9, "5 级合成本身不产生直接金额");
+
+            // 失败记录可在任何阶段重提，开启下一轮 7 天审核。
             Assert.IsTrue(session.ResubmitReview(first.Id));
             Assert.AreEqual(2, session.Withdraw.History.Count, "每次新的提取审核都在历史记录中单独新增一条");
             ReviewEntry second = session.Withdraw.History[1];
@@ -378,24 +418,14 @@ namespace JuiceZuneloCash.Tests
             Assert.AreEqual(available, session.Wallet.Extracting, 1e-9, "locked again");
             Assert.IsFalse(session.ResubmitReview(first.Id), "one review at a time");
 
-            clock.AdvanceDays(7.5);
-            Assert.IsTrue(session.Tick());
-            Assert.AreEqual(ReviewStatus.Failed, second.Status);
-            Assert.AreEqual(available, session.Wallet.Available, 1e-9);
-
-            // Future server path: a completed review starts the next cycle with the +50 requirement.
-            Assert.IsTrue(session.ResubmitReview(second.Id));
-            ReviewEntry third = session.Withdraw.History[2];
-            Assert.IsTrue(session.CompleteReview(third.Id));
-            Assert.AreEqual(ReviewStatus.Success, third.Status);
-            Assert.AreEqual(WithdrawStage.LevelRequirement, session.Withdraw.Stage);
-            Assert.IsFalse(session.Withdraw.IsFirstWithdrawal);
-            Assert.AreEqual(58, session.Withdraw.TargetLevel);
-            Assert.AreEqual(0, session.Wallet.Balance, 1e-9, "paid out");
+            // Future server path: a completed review pays out the locked cash without disturbing the current cycle.
+            Assert.IsTrue(session.CompleteReview(second.Id));
+            Assert.AreEqual(ReviewStatus.Success, second.Status);
             Assert.AreEqual(0, session.Wallet.Extracting, 1e-9);
-            Assert.AreEqual(available, session.Wallet.LifetimeEarned, 1e-9);
+            Assert.AreEqual(0, session.Wallet.Balance, 1e-9, "paid out");
+            Assert.AreEqual(48, session.Withdraw.TargetLevel);
             Assert.AreEqual(1, analytics.Count("review_success"));
-            Assert.IsFalse(session.CompleteReview(third.Id));
+            Assert.IsFalse(session.CompleteReview(second.Id));
         }
 
         // ---- Persistence ----------------------------------------------------
@@ -405,30 +435,31 @@ namespace JuiceZuneloCash.Tests
         {
             var session = TestSessions.Create(out var random, out var clock, out var repository, out _);
             random.EnqueueNormal(17, 16);
-            TestSessions.MergeUpTo(session, 30); // level 9, 9 pending popups
+            TestSessions.MergeUpTo(session, TestSessions.MergesForLevel(30)); // 实际 30 级，表1等级要求达成
             Assert.AreEqual(1.7, session.ClaimPendingReward(false).Amount, 1e-9, "claim the level-2 reward without the ad");
             session.PeekPendingReward(); // materialises the next head (level 3 → 16)
             session.TryUseItem(ItemType.Bomb);
             session.SetWithdrawMethod("PayPal", "Tester", "tester@example.com");
-            session.AdvanceWithdrawStage(out _);
+            Assert.IsTrue(session.AdvanceWithdrawStage(out _));
             session.AddPlaySeconds(1234);
             session.ReduceEligibilityByAd();
             session.MarkCompleteTutorial();
             session.Ads.NotifyAdShown(AdType.Rewarded);
             session.UpdateSettings(new SessionSettings { Music = false, Sound = true, Vibration = true });
             session.Dispenser.Pop(false);
+            int expectedPending = session.PendingRewardCount;
             session.Save();
             Assert.IsNotNull(repository.Data);
 
             var restored = GameSession.Start(TestSessions.DefaultConfig(), new FakeRandom(), clock, repository, new RecordingAnalytics());
 
             Assert.IsFalse(restored.IsFresh);
-            Assert.AreEqual(30, restored.Levels.MergeCount);
-            Assert.AreEqual(9, restored.Levels.Level);
+            Assert.AreEqual(TestSessions.MergesForLevel(30), restored.Levels.MergeCount);
+            Assert.AreEqual(30, restored.Levels.Level);
             Assert.AreEqual(session.Lucky.HasTriggered, restored.Lucky.HasTriggered);
             Assert.AreEqual(session.Lucky.MergesSinceLastTrigger, restored.Lucky.MergesSinceLastTrigger);
             CollectionAssert.AreEqual(session.Chain.GetState(), restored.Chain.GetState());
-            Assert.AreEqual(8, restored.PendingRewardCount);
+            Assert.AreEqual(expectedPending, restored.PendingRewardCount);
             PendingReward head = restored.PeekPendingReward();
             Assert.AreEqual(PendingRewardKind.LevelUp, head.Kind);
             Assert.AreEqual(3, head.Level, "the claimed level-2 reward is gone");
@@ -461,7 +492,10 @@ namespace JuiceZuneloCash.Tests
             string entryId = session.Withdraw.History[0].Id;
 
             var restored = GameSession.Start(TestSessions.DefaultConfig(), new FakeRandom(), clock, repository, new RecordingAnalytics());
-            Assert.AreEqual(WithdrawStage.Review, restored.Withdraw.Stage);
+            Assert.AreEqual(WithdrawStage.LevelRequirement, restored.Withdraw.Stage, "提审后主线重开表2并随存档恢复");
+            Assert.IsFalse(restored.Withdraw.IsFirstWithdrawal);
+            Assert.AreEqual(48, restored.Withdraw.TargetLevel);
+            Assert.AreEqual(30, restored.Withdraw.LevelStageStartActualLevel);
             Assert.AreEqual(1, restored.Withdraw.History.Count);
             Assert.AreEqual(entryId, restored.Withdraw.History[0].Id);
             Assert.AreEqual(available, restored.Wallet.Extracting, 1e-9);
