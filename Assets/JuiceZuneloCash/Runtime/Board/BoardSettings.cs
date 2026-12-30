@@ -122,18 +122,23 @@ namespace JuiceZuneloCash.Runtime.Board
         [Tooltip("胶囊融合触发间隙（Unity 世界单位，0.03 ≈ 3 设计像素）：两胶囊外轮廓间隙 ≤ 此值即可融合。换算成物理单位传给内核 FuseGapOverride。仅在开启 UseCapsuleCollision（胶囊碰撞模式）时生效；关闭时恢复 Juice 原生 FuseGap=0.1。")]
         public float CapsuleFuseGap = 0.03f;
 
+        [Header("Merge (合成表现)")]
+        [Range(0f, 0.16f)]
+        [Tooltip("合成旧杯向接触点收拢的秒数，0 关闭。")]
+        public float MergeCollapseSeconds = 0.10f;
+
         [Min(0.1f)]
-        [Tooltip("合成粒子特效大小倍率，Juice 原值 1.4；播放时会乘坐标映射 k（UnityPerPhysics）换算成 Unity 世界尺度。")]
+        [Tooltip("合成飞溅基准倍率。按原杯档位适度放大，限制高档连锁遮挡。")]
         public float MergeVfxScale = 1.4f;
 
         [Header("Bounce / Impact (弹力与冲击)")]
         [Min(0f)]
-        [Tooltip("落地/飞行碰撞冲击限速（物理单位/s），Juice 原值 16，推荐默认 12 更收敛：非融合碰撞瞬间把接近法向速度压到不超过此值。调小减少猛撞冲击力，0 = 关闭限速。")]
+        [Tooltip("杯子初次碰撞时的相对速度上限（物理单位/秒），保持入射角，限制擦边滑速。发射合成的余速上限为该值的一半。0 关闭限速。")]
         public float LandingSpeedCap = 12f;
 
         [Range(0f, 1f)]
-        [Tooltip("落地/飞行碰撞弹性系数，Juice 原值 0.25，推荐默认 0.05（接近 0 但更收敛）：仅在轮廓重叠且限速后冲击速度超过 0.9756 时产生分离回弹。0 = 完全不弹。")]
-        public float LandingBounce = 0.05f;
+        [Tooltip("杯子首次撞击的恢复系数，决定沿碰撞法线分离的速度。低速接触和已经落地的杯子之间不回弹。")]
+        public float LandingBounce = 0.16f;
 
         [Min(0f)]
         [Tooltip("落地/飞行非融合接触的切向摩擦系数，Juice 原值 0.1（普通桌面接触仍用 Grip 0.15）。")]
@@ -162,8 +167,8 @@ namespace JuiceZuneloCash.Runtime.Board
         [Tooltip("普通滑行每秒衰减基数（pow(base, dt)）。Juice 线上配置也是 0.1398，但实测线上撞击后滑行仅约 0.3~0.5 杯身（残余初速更小），故按实测滑行距离标定为 0.008（约 0.5~0.9 杯身）；调回 0.1398 为 Juice 配置值。")]
         public float SlideDecayBase = 0.008f;
         [Min(0f)]
-        [Tooltip("滑行停止速度阈值（物理单位/秒），低于此速度直接归零停住。Juice 配置值 0.0098 会拖长低速蠕滑；当前默认 1.0 使撞后在 0.3~0.4 秒停稳。")]
-        public float RestSpeed = 1.0f;
+        [Tooltip("滑行停止速度阈值（物理单位/秒），低于此速度直接归零停住。Juice 配置值 0.0098 会拖长低速蠕滑；默认 0.5 保留轻推后的短滑。")]
+        public float RestSpeed = 0.5f;
 
         [Header("Launch Input (发射触发区域)")]
         [Tooltip("开启后只有按下位置在桌面有效区域内才开始瞄准和发射，避免全屏误触。区域边界取 TrayLeft~TrayRight 与 TrayTop~BottomWallY。")]
@@ -218,20 +223,34 @@ namespace JuiceZuneloCash.Runtime.Board
         public float MaxSecondsAboveLine = 6f;
 
         // ---- Items ----------------------------------------------------------------
-        public float BombRadius = 0.26f;
+        [Header("Bomb (炸弹)")]
+        [Min(0.05f)]
+        public float BombRadius = 0.31f;
+        [Min(0.1f)]
+        [Tooltip("炸弹发射速度相对普通杯子的倍率。")]
+        public float BombSpeedScale = 0.86f;
+        [Range(0f, 1f)]
+        [Tooltip("炸弹碰杯的恢复系数，独立于杯子之间的碰撞。")]
+        public float BombLandingBounce = 0.05f;
         [HideInInspector]
         public float BombLingerSeconds = 1.2f;
         [Min(0.05f)]
         [Tooltip("炸弹固定引信秒数，从发射瞬间开始计时，不依赖碰撞，到点必爆。")]
-        public float BombFuseSeconds = 1.5f;
+        public float BombFuseSeconds = 2f;
         [Min(0f)]
-        [Tooltip("引信预警窗口秒数（计时器保留字段；范围圈目前已改为全程显示，不再受此值控制）。")]
+        [Tooltip("引爆前多少秒渐显白色范围圈。设为 0 可隐藏范围提示。")]
+        public float BombRangeLeadSeconds = 1.1f;
+        [Min(0f)]
+        [Tooltip("引爆前弹体轻微蓄力的时长，不影响范围圈。")]
         public float BombBoomLeadSeconds = 0.5f;
         [Tooltip("开启后炸弹碰撞到杯子立即消除该杯子（旧行为）；默认关闭，只靠到点爆炸。")]
         public bool BombStrikeClearOnTouch = false;
         [Min(0.05f)]
-        [Tooltip("椭圆爆炸的横向半径 rx（世界单位）；纵向半径 ry 按 explosion_range 图片宽高比（238/314）自动计算。")]
-        public float BombExplosionRadius = 0.85f;
+        [Tooltip("范围圈与实际爆炸共用的横向半径（世界单位）。")]
+        public float BombExplosionRadius = 0.70f;
+        [Range(0.25f, 1f)]
+        [Tooltip("桌面透视下范围圈的高宽比，纵向清除判定同步变化。")]
+        public float BombRangeAspect = 0.60f;
         [Min(0f)]
         [Tooltip("爆炸外圈（2 倍半径内）对未清除杯子的径向推离速度冲量基准。")]
         public float BombBlastForce = 4.5f;

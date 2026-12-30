@@ -21,6 +21,7 @@ namespace JuiceZuneloCash.Core.GlassSim
 
     public struct GlassRemoveEvent
     {
+        public GlassVec2? FusionPoint;
         public int Handle;
         public int Tier;
         public GlassVec2 Position;

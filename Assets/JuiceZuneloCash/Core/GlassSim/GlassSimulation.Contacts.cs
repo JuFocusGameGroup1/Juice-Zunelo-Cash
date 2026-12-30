@@ -4,6 +4,8 @@ namespace JuiceZuneloCash.Core.GlassSim
 {
     public partial class GlassSimulation
     {
+        public event Action<int, int, GlassVec2, float> CupImpact;
+
         private static readonly float[] TierMaxReach = new float[17];
 
         private static void InitTierReachBounds()
@@ -159,8 +161,15 @@ namespace JuiceZuneloCash.Core.GlassSim
                 GlassVec2 fb = b.FootCenter;
                 float dx = (fb.X - fa.X) - fp.Shift.X;
                 float dy = (fb.Y - fa.Y) - fp.Shift.Y;
-                if (dx * dx + dy * dy < 1e-10f) return;
                 clearance = FootprintMath.FootprintClearance(dx, dy, in fp, out normal);
+                if (!canFuse && dx * dx + dy * dy < 1e-10f)
+                {
+                    // At coincident centres the ellipse has no normal. Separate along
+                    // the incoming path, or along the short axis for a stationary pair.
+                    normal = (a.Velocity - b.Velocity).Normalize();
+                    if (normal.LengthSquared == 0f) normal = new GlassVec2(0f, 1f);
+                    clearance = -fp.Radius;
+                }
             }
 
             if (clearance > threshold) return;
@@ -181,6 +190,22 @@ namespace JuiceZuneloCash.Core.GlassSim
 
             if (a.InFlight || b.InFlight || a.Ending == 2 || b.Ending == 2)
             {
+                if (a.InFlight || b.InFlight)
+                {
+                    float speed = GlassVec2.Dot(a.Velocity - b.Velocity, normal);
+                    if (speed > 2f)
+                    {
+                        // Start damping at the incoming cup. The first neighbour takes
+                        // the hit, later hops move progressively less in a packed group.
+                        // Bombs transfer momentum without starting a merge chain.
+                        if (!a.IsBomb && !b.IsBomb)
+                        {
+                            if (a.InFlight) _bodies[slotA].ChainHop = 1;
+                            if (b.InFlight) _bodies[slotB].ChainHop = 1;
+                        }
+                        CupImpact?.Invoke(a.Handle, b.Handle, normal, speed);
+                    }
+                }
                 EndFlight(slotA, 2);
                 EndFlight(slotB, 2);
             }
@@ -205,6 +230,7 @@ namespace JuiceZuneloCash.Core.GlassSim
             }
 
             float bounce = normalPair ? GlassTuning.Contact.Bounciness : LandingBounce;
+            if (!normalPair && (a.IsBomb || b.IsBomb)) bounce = BombLandingBounce ?? LandingBounce;
             target = ComputeRestitutionTarget(target, clearance, vn, bounce);
 
             AddContact(slotA, slotB, key, normal, clearance, penalty, invHeftA + invHeftB,

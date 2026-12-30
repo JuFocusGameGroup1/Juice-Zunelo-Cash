@@ -11,6 +11,7 @@ namespace JuiceZuneloCash.EditorTools
         public const string PrefabFolder = "Assets/JuiceZuneloCash/ABResources/Board/VFX";
         public const string MaterialFolder = PrefabFolder + "/Materials";
         public const string HammerHitPath = PrefabFolder + "/HammerHit.prefab";
+        public const string BombSplashPath = PrefabFolder + "/BombSplash.prefab";
         public const string BombDustPath = PrefabFolder + "/BombDust.prefab";
         public const string FuseGlowPath = PrefabFolder + "/BombFuseGlow.prefab";
         public const string MergeBurstPath = PrefabFolder + "/MergeBurst.prefab";
@@ -25,7 +26,7 @@ namespace JuiceZuneloCash.EditorTools
             ConfigureBoard("Assets/JuiceZuneloCash/ABResources/Board/Board.prefab");
             ConfigureBoard("Assets/JuiceZuneloCash/ABResources/UI/GameBoot.prefab");
             AssetDatabase.Refresh();
-            Debug.Log("[BoardVfxBuilder] Rebuilt HammerHit, BombDust, BombFuseGlow and MergeBurst; configured Board and GameBoot.");
+            Debug.Log("[BoardVfxBuilder] Rebuilt HammerHit, BombSplash, BombDust, BombFuseGlow and MergeBurst; configured Board and GameBoot.");
         }
 
         public static void RebuildEffectAssets()
@@ -48,6 +49,7 @@ namespace JuiceZuneloCash.EditorTools
 
             SaveEffect(BuildHammerHit(glow, cloud, splash, droplet), HammerHitPath);
             SaveEffect(BuildBombDust(cloud, droplet), BombDustPath);
+            SaveEffect(BuildBombSplash(splash, droplet), BombSplashPath);
             SaveEffect(BuildFuseGlow(fire, glow), FuseGlowPath);
             SaveEffect(BuildMergeBurst(ring, sparkle, cloud, splash, glow, droplet), MergeBurstPath);
             AssetDatabase.SaveAssets();
@@ -82,19 +84,21 @@ namespace JuiceZuneloCash.EditorTools
             }
 
             BoardVfxEffect hammerHit = AssetDatabase.LoadAssetAtPath<BoardVfxEffect>(HammerHitPath);
+            BoardVfxEffect bombSplash = AssetDatabase.LoadAssetAtPath<BoardVfxEffect>(BombSplashPath);
             BoardVfxEffect bombDust = AssetDatabase.LoadAssetAtPath<BoardVfxEffect>(BombDustPath);
             BoardVfxEffect fuseGlow = AssetDatabase.LoadAssetAtPath<BoardVfxEffect>(FuseGlowPath);
             BoardVfxEffect mergeBurst = AssetDatabase.LoadAssetAtPath<BoardVfxEffect>(MergeBurstPath);
-            if (hammerHit == null || bombDust == null || fuseGlow == null || mergeBurst == null)
+            if (hammerHit == null || bombSplash == null || bombDust == null || fuseGlow == null || mergeBurst == null)
             {
                 RebuildEffectAssets();
                 hammerHit = AssetDatabase.LoadAssetAtPath<BoardVfxEffect>(HammerHitPath);
+                bombSplash = AssetDatabase.LoadAssetAtPath<BoardVfxEffect>(BombSplashPath);
                 bombDust = AssetDatabase.LoadAssetAtPath<BoardVfxEffect>(BombDustPath);
                 fuseGlow = AssetDatabase.LoadAssetAtPath<BoardVfxEffect>(FuseGlowPath);
                 mergeBurst = AssetDatabase.LoadAssetAtPath<BoardVfxEffect>(MergeBurstPath);
             }
 
-            vfx.Configure(hammerHit, bombDust, fuseGlow, mergeBurst);
+            vfx.Configure(hammerHit, bombDust, fuseGlow, mergeBurst, bombSplash);
             EditorUtility.SetDirty(vfx);
             var serializedBoard = new SerializedObject(board);
             serializedBoard.FindProperty("_vfx").objectReferenceValue = vfx;
@@ -241,6 +245,35 @@ namespace JuiceZuneloCash.EditorTools
             return root;
         }
 
+        // One tintable burst per glass. Only the blast center emits smoke and light.
+        private static GameObject BuildBombSplash(Material splash, Material droplet)
+        {
+            var root = new GameObject("BombSplash");
+            ParticleSystem petals = CreateParticle("Splash", root.transform, splash, 0.28f, 0f, 2.9f, 7, 0f, false);
+            ParticleSystem.MainModule liquid = petals.main;
+            liquid.startLifetime = new ParticleSystem.MinMaxCurve(0.22f, 0.31f);
+            liquid.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+            liquid.startSize = new ParticleSystem.MinMaxCurve(1.35f, 3.25f);
+            SetFlipbook(petals, 3, true);
+            SetSize(petals, 1f, new[] { new Keyframe(0f, 0.58f), new Keyframe(0.52f, 1f), new Keyframe(1f, 1.1f) });
+            SetFade(petals, new GradientAlphaKey(0.78f, 0f), new GradientAlphaKey(0.68f, 0.48f),
+                new GradientAlphaKey(0f, 1f));
+
+            ParticleSystem drops = CreateParticle("Droplets", root.transform, droplet, 0.62f, 10f, 0.13f, 48, 0f, false);
+            ParticleSystem.MainModule main = drops.main;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.35f, 0.68f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(2.5f, 10f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.08f, 0.17f);
+            main.gravityModifier = 0.85f;
+            SetCircle(drops, 0.16f);
+            SetDampen(drops, 0.12f);
+            SetSize(drops, 1f, new[] { new Keyframe(0f, 0.55f), new Keyframe(0.28f, 1f), new Keyframe(1f, 0.38f) });
+            SetFade(drops, new GradientAlphaKey(0.65f, 0f), new GradientAlphaKey(1f, 0.12f),
+                new GradientAlphaKey(1f, 0.72f), new GradientAlphaKey(0f, 1f));
+            FinishEffect(root, 0.72f, 0.68f);
+            return root;
+        }
+
         private static GameObject BuildBombDust(Material cloud, Material droplet)
         {
             var root = new GameObject("BombDust");
@@ -276,6 +309,9 @@ namespace JuiceZuneloCash.EditorTools
             SetFlipbook(clouds, 2, false);
             SetDampen(clouds, 0.2f);
 
+            // Keep the juice splashes legible in front of the smoke.
+            dust.GetComponent<ParticleSystemRenderer>().sortingOrder = CupLayerManager.ExplosionSortingOrder - 1;
+            clouds.GetComponent<ParticleSystemRenderer>().sortingOrder = CupLayerManager.ExplosionSortingOrder - 1;
             FinishEffect(root, 1.15f, 1f);
             return root;
         }
@@ -314,24 +350,24 @@ namespace JuiceZuneloCash.EditorTools
         {
             var root = new GameObject("MergeBurst");
 
-            ParticleSystem ring = CreateParticle("Ring", root.transform, ringMat, 0.4f, 0f, 2.5f, 1, 0f, false);
+            ParticleSystem ring = CreateParticle("Ring", root.transform, ringMat, 0.19f, 0f, 2.2f, 1, 0f, false);
             SetSize(ring, 1f, new[] { new Keyframe(0f, 0f), new Keyframe(1f, 1f) });
             SetFade(ring, new GradientAlphaKey(1f, 0f), new GradientAlphaKey(0f, 1f));
 
-            ParticleSystem sparkles = CreateParticle("Sparkles", root.transform, sparkleMat, 1f, 6f, 0.3f, 35, 0f, false);
+            ParticleSystem sparkles = CreateParticle("Sparkles", root.transform, sparkleMat, 0.45f, 4f, 0.2f, 9, 0f, false);
             ParticleSystem.MainModule sparkleMain = sparkles.main;
-            sparkleMain.startLifetime = new ParticleSystem.MinMaxCurve(0.6f, 1f);
-            sparkleMain.startSpeed = new ParticleSystem.MinMaxCurve(2f, 6f);
-            sparkleMain.startSize = new ParticleSystem.MinMaxCurve(0.2f, 0.4f);
+            sparkleMain.startLifetime = new ParticleSystem.MinMaxCurve(0.23f, 0.45f);
+            sparkleMain.startSpeed = new ParticleSystem.MinMaxCurve(1.5f, 4f);
+            sparkleMain.startSize = new ParticleSystem.MinMaxCurve(0.12f, 0.24f);
             sparkleMain.gravityModifier = -0.1f;
             SetCircle(sparkles, 0.25f);
             SetSize(sparkles, 1f, new[] { new Keyframe(0f, 1f), new Keyframe(1f, 0f) });
             SetFade(sparkles, new GradientAlphaKey(1f, 0f), new GradientAlphaKey(1f, 0.83f), new GradientAlphaKey(0f, 1f));
             SetDampen(sparkles, 0.1f);
 
-            ParticleSystem clouds = CreateParticle("Cloud", root.transform, cloud, 0.5f, 4f, 2f, 4, 0f, false);
+            ParticleSystem clouds = CreateParticle("Cloud", root.transform, cloud, 0.21f, 2f, 1.4f, 2, 0f, false);
             ParticleSystem.MainModule cloudMain = clouds.main;
-            cloudMain.startColor = new Color(1f, 1f, 1f, 0.294f);
+            cloudMain.startColor = new Color(1f, 1f, 1f, 0.14f);
             cloudMain.gravityModifier = -0.3f;
             cloudMain.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
             SetCircle(clouds, 0.2f);
@@ -339,9 +375,9 @@ namespace JuiceZuneloCash.EditorTools
             SetFlipbook(clouds, 2, false);
             SetDampen(clouds, 0.1f);
 
-            ParticleSystem splashes = CreateParticle("Splash", root.transform, splash, 0.4f, 0.1f, 3f, 3, 0f, false);
+            ParticleSystem splashes = CreateParticle("Splash", root.transform, splash, 0.22f, 0.1f, 3f, 2, 0f, false);
             ParticleSystem.MainModule splashMain = splashes.main;
-            splashMain.startLifetime = new ParticleSystem.MinMaxCurve(0.25f, 0.4f);
+            splashMain.startLifetime = new ParticleSystem.MinMaxCurve(0.14f, 0.22f);
             splashMain.startSize = new ParticleSystem.MinMaxCurve(2.75f, 3f);
             SetCircle(splashes, 0.01f);
             SetSize(splashes, 1f, new[] { new Keyframe(0f, 0.4752f), new Keyframe(1f, 1f) });
@@ -352,16 +388,16 @@ namespace JuiceZuneloCash.EditorTools
             splashRenderer.lengthScale = 1.25f;
             splashRenderer.velocityScale = 1f;
 
-            ParticleSystem flash = CreateParticle("Glow", root.transform, glow, 0.3f, 0f, 4f, 1, 0f, false);
+            ParticleSystem flash = CreateParticle("Glow", root.transform, glow, 0.12f, 0f, 2.6f, 1, 0f, false);
             SetSize(flash, 1f, new[] { new Keyframe(0f, 1f), new Keyframe(1f, 0.6923f) });
             SetFade(flash, new GradientAlphaKey(1f, 0f), new GradientAlphaKey(0f, 1f));
 
-            ParticleSystem droplets = CreateParticle("Droplets", root.transform, droplet, 0.5f, 20f, 0.15f, 13, 0f, false);
+            ParticleSystem droplets = CreateParticle("Droplets", root.transform, droplet, 0.48f, 13f, 0.16f, 19, 0f, false);
             ParticleSystem.MainModule dropletMain = droplets.main;
-            dropletMain.startLifetime = 0.5f;
-            dropletMain.startSpeed = new ParticleSystem.MinMaxCurve(9f, 20f);
+            dropletMain.startLifetime = 0.48f;
+            dropletMain.startSpeed = new ParticleSystem.MinMaxCurve(5f, 13f);
             dropletMain.startRotation = new ParticleSystem.MinMaxCurve(-Mathf.PI * 2f, Mathf.PI * 2f);
-            dropletMain.gravityModifier = 1f;
+            dropletMain.gravityModifier = 1.8f;
             SetCircle(droplets, 0.05f);
             SetSize(droplets, 1f, new[] { new Keyframe(0f, 1f), new Keyframe(1f, 0f) });
             SetDampen(droplets, 0.15f);
@@ -370,7 +406,7 @@ namespace JuiceZuneloCash.EditorTools
             dropletRenderer.lengthScale = 1f;
             dropletRenderer.velocityScale = 0.01f;
 
-            FinishEffect(root, 1.1f, 1f, new[] { true, false, false, true, false, true });
+            FinishEffect(root, 0.55f, 0.48f, new[] { true, false, false, true, false, true });
             return root;
         }
 

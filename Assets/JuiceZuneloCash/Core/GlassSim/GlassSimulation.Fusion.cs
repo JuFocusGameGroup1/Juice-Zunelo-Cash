@@ -95,8 +95,16 @@ namespace JuiceZuneloCash.Core.GlassSim
             bool fromLauncher = a.FromLauncher || b.FromLauncher;
             byte set = a.Set;
 
-            RemoveGlass(hA);
-            RemoveGlass(hB);
+            // A direct merge bypasses the non-matching landing speed limiter. Bound
+            // carry-through so the new cup still slides without shooting through the pile.
+            if ((a.InFlight || b.InFlight) && LandingSpeedCap > 0f)
+            {
+                float limit = LandingSpeedCap * 0.5f;
+                if (vel.LengthSquared > limit * limit) vel *= limit / vel.Length;
+            }
+
+            RemoveGlass(hA, fusionPoint);
+            RemoveGlass(hB, fusionPoint);
 
             int resultHandle = -1;
             int resultTier = 0;

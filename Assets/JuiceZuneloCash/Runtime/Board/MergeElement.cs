@@ -127,7 +127,9 @@ namespace JuiceZuneloCash.Runtime.Board
                 transform.position = targetPos;
             }
 
-            Vector3 targetScale = new Vector3(_baseScale.x * growth, _baseScale.y * growth, _baseScale.z * growth);
+            // Let the departing pair read first, then reveal the result over the same ten physics ticks.
+            float reveal = Mathf.SmoothStep(0f, 1f, growth);
+            Vector3 targetScale = _baseScale * reveal;
             if (transform.localScale != targetScale)
             {
                 transform.localScale = targetScale;

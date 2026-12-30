@@ -43,6 +43,12 @@ namespace JuiceZuneloCash.Core.GlassSim
         public float BottomEdgeY => FootCenter.Y - FootDepth;
         public float TopEdgeY => FootCenter.Y + FootDepth;
 
+        public static GlassVec2 FootShiftForTier(int tier)
+        {
+            GlassTierDefinition def = GlassTierCatalog.Get(tier);
+            return def.MeasuredBaked && GlassTierCatalog.OwnArtFootprints ? def.MeasuredFootShift : def.FootShift;
+        }
+
         public static GlassBody Create(int handle, int tier, GlassVec2 position, GlassVec2 velocity, float growth)
         {
             GlassTierDefinition def = GlassTierCatalog.Get(tier);
@@ -55,7 +61,7 @@ namespace JuiceZuneloCash.Core.GlassSim
                     ? def.FootDepthOverride
                     : def.FootDepth * GlassTuning.Table.FarEdgeDepthScale);
             float edgeReach = (measured && def.MeasuredEdgeReach > 0f) ? def.MeasuredEdgeReach : def.EdgeReach;
-            GlassVec2 footShift = measured ? def.MeasuredFootShift : def.FootShift;
+            GlassVec2 footShift = FootShiftForTier(tier);
 
             return new GlassBody
             {

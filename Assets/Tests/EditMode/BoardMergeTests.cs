@@ -70,8 +70,8 @@ namespace JuiceZuneloCash.Tests
 
             GlassBoardTestDriver.Step(m_Board, 1);
 
-            Assert.IsTrue(incoming == null, "both source views removed on kernel fusion");
-            Assert.IsTrue(target == null, "fusion spawns a new view via Spawned rather than upgrading in place");
+            Assert.IsTrue(incoming.IsMerging && target.IsMerging);
+            Assert.IsFalse(incoming.IsAlive || target.IsAlive, "departing images are not gameplay targets");
             Assert.AreEqual(1, m_Board.Simulation.BodyCount, "two bodies replaced by one in kernel");
             Assert.AreEqual(1, m_Board.AliveCount);
             Assert.AreEqual(1, m_Session.Levels.MergeCount);
@@ -88,18 +88,79 @@ namespace JuiceZuneloCash.Tests
             bool capsuleMode = sim.CollisionMode == GlassCollisionMode.Capsule;
             GlassVec2 expectedViewRootPhys = capsuleMode ? resultBody.Position : resultBody.FootCenter;
             GlassVec2 expectedViewUnity = m_Board.Mapping.ToUnity(expectedViewRootPhys);
+            if (!capsuleMode)
+            {
+                expectedViewUnity.X -= m_Board.Settings.CollisionOffsetXPixels / BoardSettings.PixelsPerUnit;
+                expectedViewUnity.Y -= m_Board.Settings.CollisionLiftPixels / BoardSettings.PixelsPerUnit;
+            }
             Assert.AreEqual(expectedViewUnity.X, resultView.transform.position.x, 1e-3f, "result view root at mode anchor X");
             Assert.AreEqual(expectedViewUnity.Y, resultView.transform.position.y, 1e-3f, "result view root at mode anchor Y");
             Assert.AreEqual(0f, resultBody.Growth, 1e-4f, "fusion result starts Growth at 0");
             Assert.AreEqual(0f, resultView.transform.localScale.x, 1e-4f, "view scales to zero at Growth 0");
 
             // Run remaining growth ticks through the board pipeline; view scale follows Growth.
-            GlassBoardTestDriver.Step(m_Board, 12);
+            float separation = Vector3.Distance(incoming.transform.position, target.transform.position);
+            GlassBoardTestDriver.Step(m_Board, 4);
+            Assert.Less(Vector3.Distance(incoming.transform.position, target.transform.position), separation);
+            Assert.Greater(resultView.transform.localScale.x, 0f);
+            GlassBoardTestDriver.Step(m_Board, 8);
+            Assert.IsTrue(incoming == null && target == null, "both departing images recycled after collapse");
             m_Board.Simulation.TryGetBody(resultView.PhysicsHandle, out resultBody);
             Assert.AreEqual(1f, resultBody.Growth, 1e-4f, "Growth reaches 1 after about 10 ticks");
             Assert.AreEqual(resultView.BaseScale.x, resultView.transform.localScale.x, 1e-3f, "view localScale back to base at Growth 1");
             Assert.AreEqual(resultView.BaseScale.y, resultView.transform.localScale.y, 1e-3f);
             Assert.AreEqual(t2def.Tier + 1, resultView.Tier);
+        }
+
+        [TestCase(0f)]
+        [TestCase(0.4f)]
+        [TestCase(-0.4f)]
+        public void DifferentTiersMoveWithoutDeformingOnImpact(float offset)
+        {
+            var sim = m_Board.Simulation;
+            MergeElement target = m_Board.SpawnElement(5, new Vector2(2.7f, 5f));
+            int handle = sim.Launch(2, sim.GetBodyAt(0).FootCenter
+                + new GlassVec2(offset * m_Board.Mapping.PhysicsPerUnity, -4f)
+                - GlassBody.FootShiftForTier(2), new GlassVec2(0f, 44f));
+            MergeElement shot = GlassBoardTestDriver.FindViewByHandle(m_BoardObject, handle);
+            Vector3 targetPivot = target.Renderer.transform.localPosition;
+            Vector3 shotPivot = shot.Renderer.transform.localPosition;
+            Vector3 targetScale = target.Renderer.transform.localScale;
+            Vector3 shotScale = shot.Renderer.transform.localScale;
+            Vector3 initial = target.transform.position;
+            int impacts = 0;
+            sim.CupImpact += (_, __, normal, speed) => impacts++;
+
+            for (int step = 0; step < 60; step++)
+            {
+                GlassBoardTestDriver.Step(m_Board);
+                Assert.AreEqual(targetScale, target.Renderer.transform.localScale);
+                Assert.AreEqual(shotScale, shot.Renderer.transform.localScale);
+                Assert.AreEqual(targetPivot, target.Renderer.transform.localPosition);
+                Assert.AreEqual(shotPivot, shot.Renderer.transform.localPosition);
+                Assert.AreEqual(target.BaseScale, target.transform.localScale);
+                Assert.AreEqual(shot.BaseScale, shot.transform.localScale);
+            }
+
+            Assert.AreEqual(1, impacts);
+            Assert.AreEqual(0, m_Session.Levels.MergeCount);
+            Assert.Greater(target.transform.position.y, initial.y);
+            Assert.Greater(sim.MeasurePairClearance(0, 1, out _), 0f);
+            if (offset != 0f)
+                Assert.Less((target.transform.position.x - initial.x) * offset, 0f);
+        }
+
+        [Test]
+        public void ClearBoardRemovesDepartingImagesEvenWhenPaused()
+        {
+            GlassBoardTestDriver.SpawnPairAtClearance(m_Board, 2, 0.04f, true, default,
+                out MergeElement a, out MergeElement b);
+            GlassBoardTestDriver.Step(m_Board);
+            Assert.IsTrue(a.IsMerging && b.IsMerging);
+            m_Board.SetPaused(true);
+            m_Board.ClearBoard();
+            Assert.IsTrue(a == null && b == null);
+            Assert.AreEqual(0, m_BoardObject.GetComponentsInChildren<MergeElement>(true).Length);
         }
 
         [Test]
@@ -138,6 +199,8 @@ namespace JuiceZuneloCash.Tests
             }
 
             Assert.IsTrue(a1 == null && b1 == null, "initial T1 pair consumed");
+            Assert.IsFalse(neighbor.IsAlive);
+            GlassBoardTestDriver.Step(m_Board, 8);
             Assert.IsTrue(neighbor == null, "initial T2 neighbor also consumed by chain into T3");
             Assert.AreEqual(2, m_Session.Levels.MergeCount);
             Assert.AreEqual(2, fusedCount);
@@ -166,6 +229,8 @@ namespace JuiceZuneloCash.Tests
 
             GlassBoardTestDriver.Step(m_Board, 1);
 
+            Assert.IsFalse(incoming.IsAlive || target.IsAlive);
+            GlassBoardTestDriver.Step(m_Board, 8);
             Assert.IsTrue(incoming == null && target == null, "both T16 views destroyed");
             Assert.AreEqual(0, m_Board.Simulation.BodyCount, "no kernel body left after T16 vanish");
             Assert.AreEqual(0, m_Board.AliveCount);
@@ -550,7 +615,7 @@ namespace JuiceZuneloCash.Tests
             Assert.IsTrue(m_Board.Simulation.TryGetBody(launched.PhysicsHandle, out GlassBody lb));
 
             float expectedSpeed = lb.Tier == 1 ? GlassTuning.Launch.Tier1Speed : GlassTuning.Launch.Speed;
-            Assert.AreEqual(targetX, m_Board.Mapping.ToUnity(lb.Position).X, 0.001f, "kernel body X at adjusted launch X");
+            Assert.AreEqual(targetX, m_Board.Mapping.ToUnity(lb.FootCenter).X, 0.001f, "collision center aligned with launch X");
             Assert.AreEqual(targetX, launched.transform.position.x, 0.001f, "view spawns at adjusted X");
             Assert.AreEqual(0f, lb.Velocity.X, 0.0001f, "kernel launch velocity has no horizontal component");
             Assert.AreEqual(expectedSpeed, lb.Velocity.Y, 0.001f, "kernel launch velocity uses GlassTuning.Launch speed for tier " + lb.Tier);

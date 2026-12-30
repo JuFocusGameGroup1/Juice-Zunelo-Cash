@@ -136,6 +136,8 @@ namespace JuiceZuneloCash.Core.GlassSim
         private int SpawnFusionBody(int tier, GlassVec2 position, GlassVec2 velocity, bool fromLauncher, byte set)
         {
             GlassBody b = GlassBody.Create(0, tier, position, velocity, 0f);
+            // In ellipse mode the fusion event carries the contact midpoint, not the sprite pivot.
+            if (CollisionMode == GlassCollisionMode.PairFootprint) b.Position -= b.FootShift;
             b.Growth = 0f;
             b.GrowthHeld = false;
             b.FuseCooldown = GlassTuning.Fusion.Cooldown;
@@ -173,7 +175,9 @@ namespace JuiceZuneloCash.Core.GlassSim
         }
 
 
-        public void RemoveGlass(int handle)
+        public void RemoveGlass(int handle) => RemoveGlass(handle, null);
+
+        private void RemoveGlass(int handle, GlassVec2? fusionPoint)
         {
             if (_slotByHandle.TryGetValue(handle, out int slot) && !_bodies[slot].Retired)
             {
@@ -190,6 +194,7 @@ namespace JuiceZuneloCash.Core.GlassSim
                     evt.Handle = handle;
                     evt.Tier = b.Tier;
                     evt.Position = b.Position;
+                    evt.FusionPoint = fusionPoint;
                     handler(evt);
                 }
             }
@@ -316,10 +321,23 @@ namespace JuiceZuneloCash.Core.GlassSim
         public void StepOnce(float dt = DefaultStepDuration)
         {
             TickCooldowns(dt);
+            // Split only the first incoming hit. Growth, cooldowns and event order stay on the fixed clock.
+            float hit = FirstFlightImpact(dt);
+            if (hit < dt)
+            {
+                SolveInterval(hit);
+                dt -= hit;
+            }
+            SolveInterval(dt);
+        }
+
+        private void SolveInterval(float dt)
+        {
             RicochetOffTouchingRails();
             CollectRestingContacts(dt);
             PropagateChain();
             SolveContactVelocities();
+            LimitLandingSlide();
             TurnRailStrikesInward();
             EaseTowardFloors(dt);
             SweepIntegrate(dt);

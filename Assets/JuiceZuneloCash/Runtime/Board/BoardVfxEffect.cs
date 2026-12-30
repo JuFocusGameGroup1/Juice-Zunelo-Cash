@@ -39,18 +39,14 @@ namespace JuiceZuneloCash.Runtime.Board
             }
         }
 
-        public void Play(Vector3 position, Color tint, float scale)
+        public void Play(Vector3 position, Color tint, float scale, bool sustained = false)
         {
             transform.SetPositionAndRotation(position, Quaternion.identity);
             transform.localScale = Vector3.one * scale;
-            Play(tint);
-        }
 
-        private void Play(Color tint)
-        {
             gameObject.SetActive(true);
             IsPlaying = true;
-            _releaseAt = Time.time + _duration;
+            _releaseAt = sustained ? float.PositiveInfinity : Time.time + _duration;
             for (int i = 0; i < _systems.Length; i++)
             {
                 ParticleSystem system = _systems[i];
@@ -71,7 +67,7 @@ namespace JuiceZuneloCash.Runtime.Board
             }
         }
 
-        public void Stop()
+        public void Stop(bool clear = false)
         {
             if (!IsPlaying)
             {
@@ -81,7 +77,8 @@ namespace JuiceZuneloCash.Runtime.Board
             IsPlaying = false;
             for (int i = 0; i < _systems.Length; i++)
             {
-                _systems[i].Stop(true, ParticleSystemStopBehavior.StopEmitting);
+                _systems[i].Stop(true, clear ? ParticleSystemStopBehavior.StopEmittingAndClear
+                    : ParticleSystemStopBehavior.StopEmitting);
             }
 
             _releaseAt = Time.time + _maximumLifetime;

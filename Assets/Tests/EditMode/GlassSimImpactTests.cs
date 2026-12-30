@@ -9,6 +9,114 @@ namespace JuiceZuneloCash.Tests
     {
         private const float Dt = 1f / 60f;
 
+        [Test]
+        public void CoincidentMatchingCupsFuseExactlyOnce()
+        {
+            var sim = new GlassSimulation();
+            sim.SpawnGlass(2, default, default);
+            sim.SpawnGlass(2, default, default);
+            int merges = 0;
+            sim.Fused += e => merges++;
+            for (int i = 0; i < 12; i++) sim.Step(Dt);
+            Assert.AreEqual(1, merges);
+            Assert.AreEqual(1, sim.BodyCount);
+            Assert.AreEqual(3, sim.GetBodyAt(0).Tier);
+        }
+
+        [Test]
+        public void CoincidentDifferentCupsSeparateWithoutAddingEnergy()
+        {
+            var sim = new GlassSimulation { PairHeightScale = 0.6f };
+            sim.SpawnGlass(2, default, default);
+            sim.SpawnGlass(5, default, default);
+            GlassBody a = sim.GetBodyAt(0), b = sim.GetBodyAt(1);
+            PairFootprint fp = PairShape.Compute(in a, in b, 1f, 0.6f);
+            sim.GetBodyRef(0).Position = -a.FootShift;
+            sim.GetBodyRef(1).Position = fp.Shift - b.FootShift;
+            for (int i = 0; i < 12; i++) sim.Step(Dt);
+            Assert.AreEqual(2, sim.BodyCount);
+            Assert.Greater(sim.MeasurePairClearance(0, 1, out _), -0.002f);
+            Assert.AreEqual(0f, sim.GetBodyAt(0).Velocity.LengthSquared);
+            Assert.AreEqual(0f, sim.GetBodyAt(1).Velocity.LengthSquared);
+        }
+
+        [TestCase(0f, 1)]
+        [TestCase(0.75f, 1)]
+        [TestCase(0f, 17)]
+        [TestCase(0.75f, 17)]
+        public void FastShotResolvesThinEllipseOnTheImpactFrame(float offset, int tier)
+        {
+            var sim = new GlassSimulation { PairHeightScale = 0.6f, LandingSpeedCap = 12f };
+            int shot = sim.Launch(tier, default, new GlassVec2(0f, 44f));
+            int target = sim.SpawnGlass(2, default, default);
+            GlassBody a = sim.GetBodyAt(0), b = sim.GetBodyAt(1);
+            PairFootprint fp = PairShape.Compute(in a, in b, 1f, 0.6f);
+            sim.GetBodyRef(0).Position = new GlassVec2(offset, -fp.Radius - 0.14f) - a.FootShift;
+            sim.GetBodyRef(1).Position = -b.FootShift;
+            int impacts = 0;
+            GlassVec2 hitNormal = default;
+            sim.CupImpact += (_, __, normal, speed) =>
+            {
+                hitNormal = normal;
+                impacts++;
+            };
+            sim.Step(Dt);
+            Assert.IsTrue(sim.TryGetBody(shot, out GlassBody landed));
+            Assert.IsFalse(landed.InFlight);
+            Assert.AreEqual(1, impacts, "first contact should be reported during the impact step");
+            // Bombs retain their sideways slide on a glancing hit. Only the approach speed is capped.
+            float cappedSpeed = landed.IsBomb
+                ? System.Math.Abs(GlassVec2.Dot(landed.Velocity, hitNormal))
+                : landed.Velocity.Length;
+            Assert.LessOrEqual(cappedSpeed, sim.LandingSpeedCap + 0.001f);
+            if (landed.IsBomb && offset > 0f) Assert.Greater(landed.Velocity.X, 0f);
+            Assert.IsTrue(sim.TryGetBody(target, out GlassBody pushed));
+            Assert.Greater(pushed.Velocity.Y, 0f);
+            Assert.Greater(sim.MeasurePairClearance(0, 1, out _), -0.002f);
+            for (int i = 0; i < 8; i++) sim.Step(Dt);
+            Assert.AreEqual(1, impacts);
+        }
+
+        [Test]
+        public void GlancingImpactPreservesApproachDirectionAndTransfersOnlyNormalRebound()
+        {
+            var sim = new GlassSimulation { LandingSpeedCap = 12f, LandingBounce = 0.16f };
+            int target = sim.SpawnGlass(5, default, default);
+            int shot = sim.Launch(2, default, default);
+            PlacePairAlongY(sim, shot, target, -0.01f);
+            sim.MeasurePairClearance(0, 1, out GlassVec2 n);
+            var tangent = new GlassVec2(-n.Y, n.X);
+            sim.GetBodyRef(1).Velocity = -n * 32f + tangent * 24f;
+            sim.CollectRestingContacts(Dt);
+
+            GlassVec2 incoming = sim.GetBodyAt(1).Velocity;
+            Assert.AreEqual(-9.6f, GlassVec2.Dot(incoming, n), 1e-4f);
+            Assert.AreEqual(7.2f, GlassVec2.Dot(incoming, tangent), 1e-4f);
+            Assert.AreEqual(0f, sim.GetBodyAt(0).Velocity.Length, 1e-5f);
+            sim.SolveContactVelocities();
+            GlassVec2 relative = sim.GetBodyAt(1).Velocity - sim.GetBodyAt(0).Velocity;
+            Assert.AreEqual(9.6f * sim.LandingBounce, GlassVec2.Dot(relative, n), 1e-4f);
+            Assert.That(GlassVec2.Dot(relative, tangent), Is.InRange(0.01f, 7.2f));
+        }
+
+        [Test]
+        public void DirectMergeKeepsBoundedMomentumAndGrowsOncePerTick()
+        {
+            var sim = new GlassSimulation { PairHeightScale = 0.6f, LandingSpeedCap = 12f };
+            sim.Launch(2, new GlassVec2(0, -1.2f), new GlassVec2(0, 44f));
+            sim.SpawnGlass(2, default, default);
+            int merges = 0;
+            sim.Fused += e => merges++;
+            sim.Step(Dt);
+            Assert.AreEqual(1, merges);
+            GlassBody result = sim.GetBodyAt(0);
+            Assert.AreEqual(3, result.Tier);
+            Assert.That(result.Velocity.Y, Is.InRange(5.5f, 6.001f));
+            Assert.AreEqual(0f, result.Growth);
+            sim.Step(Dt);
+            Assert.AreEqual(0.1f, sim.GetBodyAt(0).Growth, 1e-5f);
+        }
+
         private static float PrefabToPhysics(float unityLocal) => unityLocal * (19.005f / 5.6f);
 
         private static void PlacePairAlongY(GlassSimulation sim, int hA, int hB, float targetClearance)

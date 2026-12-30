@@ -4,7 +4,44 @@ namespace JuiceZuneloCash.Core.GlassSim
 {
     public partial class GlassSimulation
     {
-        private const float SweepMinTime = 0.001f;
+        // An incoming cup or bomb can travel almost a full thin footprint in 1/60 s. Intersect
+        // relative motion with the pair ellipse in unit-circle space before it crosses.
+        private float FirstFlightImpact(float dt)
+        {
+            if (CollisionMode != GlassCollisionMode.PairFootprint || _count < 2) return dt;
+            float first = dt;
+            for (int i = 0; i < _count; i++)
+            {
+                ref GlassBody a = ref _bodies[i];
+                if (!a.InFlight || SkipBodyInContacts(i)) continue;
+                for (int j = 0; j < _count; j++)
+                {
+                    ref GlassBody b = ref _bodies[j];
+                    if (i == j || SkipBodyInContacts(j) || (b.InFlight && j < i)) continue;
+                    GetPairScales(a.Tier, b.Tier, out float width, out float height);
+                    PairFootprint shape = PairShape.Compute(in a, in b, width, height);
+                    GlassVec2 p = b.FootCenter - a.FootCenter - shape.Shift;
+                    GlassVec2 v = b.Velocity - a.Velocity;
+                    float rx = shape.HalfLength + shape.Radius;
+                    float ry = shape.Radius;
+                    if (MathF.Abs(p.X) > rx + MathF.Abs(v.X) * first ||
+                        MathF.Abs(p.Y) > ry + MathF.Abs(v.Y) * first) continue;
+
+                    p = new GlassVec2(p.X / rx, p.Y / ry);
+                    v = new GlassVec2(v.X / rx, v.Y / ry);
+                    float c = p.LengthSquared - 1f;
+                    float approach = -GlassVec2.Dot(p, v);
+                    if (c <= 0f || approach <= 0f) continue;
+                    float disc = approach * approach - v.LengthSquared * c;
+                    if (disc <= 0f) continue;
+                    // Stable smaller root, plus a tiny bias so the normal solver sees contact.
+                    float hit = c / (approach + MathF.Sqrt(disc)) + 0.000005f;
+                    if (hit < first - 0.000001f) first = hit;
+                }
+            }
+            return first;
+        }
+
         private const float MaxSweepPasses = 30;
         private const float MomentEpsilon = 1e-4f;
 
@@ -13,7 +50,7 @@ namespace JuiceZuneloCash.Core.GlassSim
             float remaining = dt;
             for (int pass = 0; pass < MaxSweepPasses; pass++)
             {
-                if (remaining <= SweepMinTime) return;
+                if (remaining <= 0f) return;
                 CollectHits(remaining);
                 if (_hitsCount == 0)
                 {
@@ -23,7 +60,7 @@ namespace JuiceZuneloCash.Core.GlassSim
 
                 SortHitsByMoment();
                 float t = _hits[0].Moment;
-                if (t > SweepMinTime) Advance(t);
+                Advance(t);
                 ResolveHitsAt(t);
                 remaining -= t;
             }

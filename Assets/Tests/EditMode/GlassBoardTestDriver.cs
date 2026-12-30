@@ -17,6 +17,8 @@ namespace JuiceZuneloCash.Tests
 
         private static readonly MethodInfo ProcessMergeQueueMethod = typeof(BoardController)
             .GetMethod("ProcessMergeQueue", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static readonly MethodInfo TickFeedbackMethod = typeof(BoardController)
+            .GetMethod("TickCupFeedback", BindingFlags.Instance | BindingFlags.NonPublic);
         private static readonly MethodInfo SyncViewsMethod = typeof(BoardController)
             .GetMethod("SyncViews", BindingFlags.Instance | BindingFlags.NonPublic);
         private static readonly MethodInfo UpdateFailDetectionMethod = typeof(BoardController)
@@ -30,6 +32,7 @@ namespace JuiceZuneloCash.Tests
         {
             for (int i = 0; i < steps; i++)
             {
+                TickFeedbackMethod.Invoke(board, new object[] { dt });
                 board.Simulation.Step(dt);
                 Drain(board);
             }
@@ -39,6 +42,7 @@ namespace JuiceZuneloCash.Tests
         {
             for (int i = 0; i < steps; i++)
             {
+                TickFeedbackMethod.Invoke(board, new object[] { dt });
                 board.Simulation.StepOnce(dt);
                 Drain(board);
             }
@@ -127,7 +131,7 @@ namespace JuiceZuneloCash.Tests
             GlassBody b = sim.GetBodyAt(slot);
             float metricPhys = (metricUnityY - board.Mapping.Offset.Y) * board.Mapping.PhysicsPerUnity;
             b.Growth = 1f;
-            float currentMetricPhys = useTop ? sim.GetTopEdgeY(in b) : sim.GetBottomEdgeY(in b);
+            float currentMetricPhys = MetricY(board, in b, useTop);
             b.Position = new GlassVec2(b.Position.X, b.Position.Y + (metricPhys - currentMetricPhys));
             b.Velocity = board.Mapping.ToPhysicsDirection(new GlassVec2(unityVelocity.x, unityVelocity.y));
             sim.SetBodyAt(slot, b);
@@ -140,8 +144,16 @@ namespace JuiceZuneloCash.Tests
         {
             GlassSimulation sim = board.Simulation;
             sim.TryGetBody(cup.PhysicsHandle, out GlassBody b);
-            float physY = useTop ? sim.GetTopEdgeY(in b) : sim.GetBottomEdgeY(in b);
+            float physY = MetricY(board, in b, useTop);
             return board.Mapping.ToUnity(new GlassVec2(0f, physY)).Y;
+        }
+
+        private static float MetricY(BoardController board, in GlassBody body, bool useTop)
+        {
+            if (board.Simulation.CollisionMode == GlassCollisionMode.Capsule)
+                return useTop ? board.Simulation.GetTopEdgeY(in body) : board.Simulation.GetBottomEdgeY(in body);
+            float lift = board.Settings.CollisionLiftPixels / BoardSettings.PixelsPerUnit;
+            return (useTop ? body.TopEdgeY : body.FootCenter.Y) - lift * board.Mapping.PhysicsPerUnity;
         }
 
         public static void SpawnPairAtClearance(BoardController board, int tier, float targetClearance, bool alongX, GlassVec2 centerHintPhys, out MergeElement a, out MergeElement b)

@@ -242,8 +242,16 @@ namespace JuiceZuneloCash.Core.GlassSim
                         float dx = (fb.X - fa.X) - arr[i].Footprint.Shift.X;
                         float dy = (fb.Y - fa.Y) - arr[i].Footprint.Shift.Y;
                         float d2 = dx * dx + dy * dy;
-                        if (d2 < 1e-10f) continue;
-                        clr = FootprintMath.FootprintClearance(dx, dy, in arr[i].Footprint, out normal);
+                        if (d2 < 1e-10f)
+                        {
+                            if (arr[i].Fuses) continue;
+                            normal = arr[i].Normal;
+                            clr = -arr[i].Footprint.Radius;
+                        }
+                        else
+                        {
+                            clr = FootprintMath.FootprintClearance(dx, dy, in arr[i].Footprint, out normal);
+                        }
                     }
                     if (clr < -slop)
                     {

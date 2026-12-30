@@ -81,8 +81,8 @@ namespace JuiceZuneloCash.Tests
 
             Assert.IsTrue(sim.TryGetBody(lastFused.ResultHandle, out GlassBody result));
             Assert.AreEqual(2, result.Tier);
-            Assert.AreEqual(expectedPoint.X, result.Position.X, Tol, "result Position at FusionPoint");
-            Assert.AreEqual(expectedPoint.Y, result.Position.Y, Tol);
+            Assert.AreEqual(expectedPoint.X, result.FootCenter.X, Tol, "result footprint at FusionPoint");
+            Assert.AreEqual(expectedPoint.Y, result.FootCenter.Y, Tol);
             Assert.AreEqual(0f, result.Growth, Tol, "growth starts at 0 on fusion step");
             Assert.AreEqual(0f, result.BodyRadius, Tol);
 
@@ -204,7 +204,7 @@ namespace JuiceZuneloCash.Tests
             float sepY22 = SeparationForClearance(in fp22, 0.04f, false);
 
             // New T2 spawns at FusionPoint; place existing T2 below its FootCenter so it never overlaps the T1 line.
-            GlassVec2 newT2Foot = new GlassVec2(fusionTarget.X + t2sample.FootShift.X, fusionTarget.Y + t2sample.FootShift.Y);
+            GlassVec2 newT2Foot = fusionTarget;
             GlassVec2 bFoot = new GlassVec2(newT2Foot.X, newT2Foot.Y - sepY22);
             GlassVec2 bPos = new GlassVec2(bFoot.X - t2sample.FootShift.X, bFoot.Y - t2sample.FootShift.Y);
             int hExistingT2 = sim.SpawnGlass(2, bPos, new GlassVec2(0f, 0f));

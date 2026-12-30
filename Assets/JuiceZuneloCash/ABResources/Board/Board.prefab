@@ -222,9 +222,10 @@ MonoBehaviour:
       height: 0.6
     CapsuleColliderScale: 1
     CapsuleFuseGap: 0.03
+    MergeCollapseSeconds: 0.1
     MergeVfxScale: 1.4
     LandingSpeedCap: 12
-    LandingBounce: 0.05
+    LandingBounce: 0.16
     LandingGrip: 0.1
     RicochetKeepHeadOn: 0.6
     RicochetKeepGlancing: 0.9
@@ -232,7 +233,7 @@ MonoBehaviour:
     WallGrip: 0.17
     FlightDecayBase: 0.9
     SlideDecayBase: 0.008
-    RestSpeed: 1
+    RestSpeed: 0.5
     RestrictLaunchArea: 1
     LaunchAreaHorizontalPadding: 0.1
     LaunchAreaVerticalPadding: 0.1
@@ -246,12 +247,16 @@ MonoBehaviour:
     WholeItemPastLine: 0
     FailStableSeconds: 0.8
     MaxSecondsAboveLine: 6
-    BombRadius: 0.26
+    BombRadius: 0.31
+    BombSpeedScale: 0.86
+    BombLandingBounce: 0.05
     BombLingerSeconds: 1.2
-    BombFuseSeconds: 1.5
+    BombFuseSeconds: 2
+    BombRangeLeadSeconds: 1.1
     BombBoomLeadSeconds: 0.5
     BombStrikeClearOnTouch: 0
-    BombExplosionRadius: 0.85
+    BombExplosionRadius: 0.7
+    BombRangeAspect: 0.6
     BombBlastForce: 4.5
     ReviveRemovalStagger: 0.06
   _cupPrefab: {fileID: 3513177438872919537, guid: 92e352078ee54420294556cd5719905f, type: 3}
@@ -273,6 +278,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   _hammerHitPrefab: {fileID: 6291664316687356931, guid: 4101f4bfa30434b969b28e8e5962af45, type: 3}
   _bombDustPrefab: {fileID: 2997055524054669453, guid: ab09c3f0691604b5a8520da1c9dbfcfe, type: 3}
+  _bombSplashPrefab: {fileID: 7899957692011640073, guid: b665ca3543414405aa9f1c0857660d1b, type: 3}
   _fuseGlowPrefab: {fileID: 3715615391586710426, guid: 740bc8a1228e04f34ac393095220acbf, type: 3}
   _mergeBurstPrefab: {fileID: 4727697736832810487, guid: 7e23dbc6c6986494289a3db65cd95d1e, type: 3}
 --- !u!1 &3669091270810457294

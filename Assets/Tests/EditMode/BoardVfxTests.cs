@@ -39,7 +39,8 @@ namespace JuiceZuneloCash.Tests
                 AssetDatabase.LoadAssetAtPath<BoardVfxEffect>(VfxFolder + "HammerHit.prefab"),
                 AssetDatabase.LoadAssetAtPath<BoardVfxEffect>(VfxFolder + "BombDust.prefab"),
                 AssetDatabase.LoadAssetAtPath<BoardVfxEffect>(VfxFolder + "BombFuseGlow.prefab"),
-                AssetDatabase.LoadAssetAtPath<BoardVfxEffect>(VfxFolder + "MergeBurst.prefab"));
+                AssetDatabase.LoadAssetAtPath<BoardVfxEffect>(VfxFolder + "MergeBurst.prefab"),
+                AssetDatabase.LoadAssetAtPath<BoardVfxEffect>(VfxFolder + "BombSplash.prefab"));
             typeof(BoardController).GetField("_vfx", BindingFlags.Instance | BindingFlags.NonPublic)
                 .SetValue(_board, _vfx);
         }
@@ -55,6 +56,7 @@ namespace JuiceZuneloCash.Tests
         {
             AssertVfxPrefab("HammerHit.prefab", 4);
             AssertVfxPrefab("BombDust.prefab", 2);
+            AssertVfxPrefab("BombSplash.prefab", 2);
             AssertVfxPrefab("BombFuseGlow.prefab", 2);
 
             BoardController board = AssetDatabase.LoadAssetAtPath<GameObject>(
@@ -68,6 +70,12 @@ namespace JuiceZuneloCash.Tests
             BoardController nested = gameBoot.GetComponentInChildren<BoardController>(true);
             Assert.IsNotNull(nested.Vfx);
             Assert.IsNotNull(nested.Vfx.FuseGlowPrefab);
+            Assert.IsNotNull(nested.Vfx.BombSplashPrefab);
+            Assert.AreEqual(0.70f, nested.Settings.BombExplosionRadius);
+            Assert.AreEqual(0.60f, nested.Settings.BombRangeAspect);
+            Assert.AreEqual(2f, nested.Settings.BombFuseSeconds);
+            Assert.AreEqual(1.1f, nested.Settings.BombRangeLeadSeconds);
+            Assert.IsNotNull(Resources.Load<AudioClip>("BombPop"));
         }
 
         [Test]
@@ -102,9 +110,9 @@ namespace JuiceZuneloCash.Tests
         {
             Vector2 center = new Vector2(2.5f, 5f);
             MergeElement innerA = _board.SpawnElement(2, center);
-            Vector2 positionA = innerA.transform.position;
+            Vector2 positionA = innerA.Renderer.bounds.center;
             MergeElement innerB = _board.SpawnElement(4, center + Vector2.up * 0.2f);
-            Vector2 positionB = innerB.transform.position;
+            Vector2 positionB = innerB.Renderer.bounds.center;
             MergeElement far = _board.SpawnElement(1, center + Vector2.right * 3.5f);
             Assert.IsNotNull(far);
 
@@ -115,10 +123,37 @@ namespace JuiceZuneloCash.Tests
             Assert.IsTrue(far != null);
             Assert.AreEqual(3, _vfx.ActiveEffectCount);
             Assert.AreEqual(1, CountAliveEffects("BombDust(Clone)"));
-            Assert.AreEqual(2, CountAliveEffects("HammerHit(Clone)"));
-            Assert.IsTrue(HasActiveAt(positionA, "HammerHit(Clone)"));
-            Assert.IsTrue(HasActiveAt(positionB, "HammerHit(Clone)"));
-            Assert.IsTrue(HasActiveAt(center, "BombDust(Clone)"));
+            Assert.AreEqual(0, CountAliveEffects("HammerHit(Clone)"));
+            Assert.AreEqual(2, CountAliveEffects("BombSplash(Clone)"));
+            Assert.IsTrue(HasActiveAt(positionA, "BombSplash(Clone)"));
+            Assert.IsTrue(HasActiveAt(positionB, "BombSplash(Clone)"));
+            foreach (BoardVfxEffect effect in _vfx.GetComponentsInChildren<BoardVfxEffect>())
+            {
+                if (effect.name != "BombSplash(Clone)") continue;
+                int tier = Vector2.Distance(effect.transform.position, positionA) < 0.05f ? 2 : 4;
+                Color splash = effect.transform.Find("Splash").GetComponent<ParticleSystem>().main.startColor.color;
+                Color liquid = MergeVfxPalette.Get(tier);
+                AssertColorNear(liquid, splash, "red and purple splashes match the destroyed juice");
+            }
+            Vector2 burst = center + Vector2.up * (_board.Settings.BombRadius * 0.72f);
+            Assert.IsTrue(HasActiveAt(burst, "BombDust(Clone)"));
+        }
+
+        [Test]
+        public void WickTransfersBetweenSpritesWithoutLeavingParticlesOnTheShooter()
+        {
+            var shooter = _board.transform.Find("Table/ShooterCup").GetComponent<SpriteRenderer>();
+            var other = new GameObject("WickTarget").AddComponent<SpriteRenderer>();
+            other.transform.SetParent(_board.transform);
+            other.sprite = shooter.sprite;
+            other.transform.position = new Vector3(2f, 5f, 0f);
+            BoardVfxEffect glow = _vfx.AttachFuseGlow(shooter);
+            Assert.AreSame(glow, _vfx.AttachFuseGlow(other, glow));
+            Assert.AreEqual(1, _vfx.ActiveEffectCount);
+            Assert.Greater(glow.transform.position.y, other.transform.position.y);
+            _vfx.Stop(glow);
+            foreach (var system in glow.GetComponentsInChildren<ParticleSystem>())
+                Assert.AreEqual(0, system.particleCount);
         }
 
         [Test]
@@ -127,6 +162,7 @@ namespace JuiceZuneloCash.Tests
             BombBehaviour bomb = LaunchBomb();
             BoardVfxEffect glow = bomb.FuseGlow;
             Assert.IsNotNull(glow);
+            Assert.IsTrue(float.IsPositiveInfinity(glow.ReleaseAt), "lit fuse survives a long aim");
             Assert.AreEqual(_vfx.transform, glow.transform.parent);
 
             Vector2 movedRoot = new Vector2(3f, 5.5f);
@@ -180,7 +216,13 @@ namespace JuiceZuneloCash.Tests
             Assert.IsNotNull(board.Vfx.MergeBurstPrefab);
             Assert.GreaterOrEqual(board.Vfx.MergeBurstPrefab.SystemCount, 5);
             Assert.IsNotNull(board.Vfx.MergeBurstPrefab.transform.Find("Ring"));
-            Assert.IsNotNull(board.Vfx.MergeBurstPrefab.transform.Find("Splash"));
+            ParticleSystem splash = FindChildSystem(board.Vfx.MergeBurstPrefab, "Splash");
+            ParticleSystem drops = FindChildSystem(board.Vfx.MergeBurstPrefab, "Droplets");
+            Assert.LessOrEqual(splash.main.startLifetime.constantMax, 0.23f);
+            Assert.Greater(drops.main.startLifetime.constantMax, splash.main.startLifetime.constantMax);
+            Assert.Greater(drops.main.gravityModifier.constant, 1f);
+            Assert.Greater(drops.emission.GetBurst(0).count.constant,
+                FindChildSystem(board.Vfx.MergeBurstPrefab, "Sparkles").emission.GetBurst(0).count.constant);
 
             GameObject gameBoot = AssetDatabase.LoadAssetAtPath<GameObject>(
                 "Assets/JuiceZuneloCash/ABResources/UI/GameBoot.prefab");

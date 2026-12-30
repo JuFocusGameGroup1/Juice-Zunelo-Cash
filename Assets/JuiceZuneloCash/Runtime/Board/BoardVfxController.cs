@@ -3,14 +3,24 @@ using UnityEngine;
 
 namespace JuiceZuneloCash.Runtime.Board
 {
+    [DefaultExecutionOrder(110)] // Follow the wick after the board syncs sprite transforms.
     public sealed class BoardVfxController : MonoBehaviour
     {
-        private static readonly Vector3 FuseWorldOffset = new Vector3(0f, 0.23f, -0.02f);
-        private const float FuseWorldScale = 0.7f;
+        // The lit star is near the top-right of ic_Props_02. Use sprite space so it follows tilt and squash.
+        private static Vector3 FusePosition(SpriteRenderer target)
+        {
+            if (target.sprite == null) return target.transform.position;
+            Bounds bounds = target.sprite.bounds;
+            return target.transform.TransformPoint(bounds.center +
+                new Vector3(bounds.size.x * 0.30f, bounds.size.y * 0.36f, -0.02f));
+        }
+
+        private const float FuseWorldScale = 0.69f;
         private const string MergeBurstAssetPath = "Assets/JuiceZuneloCash/ABResources/Board/VFX/MergeBurst.prefab";
 
         [SerializeField] private BoardVfxEffect _hammerHitPrefab;
         [SerializeField] private BoardVfxEffect _bombDustPrefab;
+        [SerializeField] private BoardVfxEffect _bombSplashPrefab;
         [SerializeField] private BoardVfxEffect _fuseGlowPrefab;
         [SerializeField] private BoardVfxEffect _mergeBurstPrefab;
 
@@ -18,13 +28,15 @@ namespace JuiceZuneloCash.Runtime.Board
             new Dictionary<BoardVfxEffect, Stack<BoardVfxEffect>>();
         private readonly Dictionary<BoardVfxEffect, BoardVfxEffect> _sources =
             new Dictionary<BoardVfxEffect, BoardVfxEffect>();
-        private readonly Dictionary<BoardVfxEffect, Transform> _followTargets =
-            new Dictionary<BoardVfxEffect, Transform>();
+        private readonly Dictionary<BoardVfxEffect, SpriteRenderer> _followTargets =
+            new Dictionary<BoardVfxEffect, SpriteRenderer>();
         private readonly List<BoardVfxEffect> _active = new List<BoardVfxEffect>();
 
         public BoardVfxEffect HammerHitPrefab => _hammerHitPrefab;
 
         public BoardVfxEffect BombDustPrefab => _bombDustPrefab;
+
+        public BoardVfxEffect BombSplashPrefab => _bombSplashPrefab;
 
         public BoardVfxEffect FuseGlowPrefab => _fuseGlowPrefab;
 
@@ -52,17 +64,25 @@ namespace JuiceZuneloCash.Runtime.Board
         }
 
         public void Configure(BoardVfxEffect hammerHit, BoardVfxEffect bombDust, BoardVfxEffect fuseGlow,
-            BoardVfxEffect mergeBurst)
+            BoardVfxEffect mergeBurst, BoardVfxEffect bombSplash = null)
         {
             _hammerHitPrefab = hammerHit;
             _bombDustPrefab = bombDust;
             _fuseGlowPrefab = fuseGlow;
             _mergeBurstPrefab = mergeBurst;
+            if (bombSplash != null) _bombSplashPrefab = bombSplash;
         }
 
         public BoardVfxEffect PlayHammerHit(Vector2 position, int tier)
         {
             return Play(_hammerHitPrefab, position, Color.white, 0.28f);
+        }
+
+        public BoardVfxEffect PlayBombSplash(Vector2 position, int tier, float cupWidth)
+        {
+            float scale = Mathf.Clamp(cupWidth * 0.52f, 0.34f, 0.49f);
+            Color tint = MergeVfxPalette.Get(tier);
+            return Play(_bombSplashPrefab != null ? _bombSplashPrefab : _hammerHitPrefab, position, tint, scale);
         }
 
         public BoardVfxEffect PlayBombDust(Vector2 position, float radius)
@@ -86,17 +106,25 @@ namespace JuiceZuneloCash.Runtime.Board
             return Play(_mergeBurstPrefab, position, MergeVfxPalette.Get(sourceTier), scale);
         }
 
-        public BoardVfxEffect AttachFuseGlow(Transform parent)
+        public BoardVfxEffect AttachFuseGlow(SpriteRenderer parent, BoardVfxEffect armedGlow = null)
         {
             if (parent == null || _fuseGlowPrefab == null)
             {
                 return null;
             }
 
+            // Transfer the live particles on release so no flame lingers on the next cup.
+            if (armedGlow != null && _followTargets.ContainsKey(armedGlow))
+            {
+                _followTargets[armedGlow] = parent;
+                armedGlow.transform.position = FusePosition(parent);
+                return armedGlow;
+            }
+
             BoardVfxEffect effect = Take(_fuseGlowPrefab);
-            Vector3 position = parent.position + FuseWorldOffset;
+            Vector3 position = FusePosition(parent);
             _followTargets[effect] = parent;
-            effect.Play(position, Color.white, FuseWorldScale);
+            effect.Play(position, Color.white, FuseWorldScale, sustained: true);
             return effect;
         }
 
@@ -104,14 +132,14 @@ namespace JuiceZuneloCash.Runtime.Board
         {
             if (effect != null && _active.Contains(effect))
             {
-                _followTargets.Remove(effect);
-                effect.Stop();
+                bool wasWick = _followTargets.Remove(effect);
+                effect.Stop(clear: wasWick);
             }
         }
 
         public void StopMissingTargets()
         {
-            foreach (KeyValuePair<BoardVfxEffect, Transform> pair in _followTargets)
+            foreach (KeyValuePair<BoardVfxEffect, SpriteRenderer> pair in _followTargets)
             {
                 if (pair.Key != null && (pair.Value == null || !pair.Value.gameObject.activeInHierarchy))
                 {
@@ -164,11 +192,11 @@ namespace JuiceZuneloCash.Runtime.Board
         public void Tick()
         {
             StopMissingTargets();
-            foreach (KeyValuePair<BoardVfxEffect, Transform> pair in _followTargets)
+            foreach (KeyValuePair<BoardVfxEffect, SpriteRenderer> pair in _followTargets)
             {
                 if (pair.Key != null && pair.Value != null)
                 {
-                    pair.Key.transform.position = pair.Value.position + FuseWorldOffset;
+                    pair.Key.transform.position = FusePosition(pair.Value);
                 }
             }
 

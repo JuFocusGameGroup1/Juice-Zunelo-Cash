@@ -110,11 +110,11 @@ namespace JuiceZuneloCash.Tests
             m_Board.Simulation.StepOnce(dt);
             GlassBoardTestDriver.Drain(m_Board);
             m_Board.Simulation.TryGetBody(cup.PhysicsHandle, out GlassBody b);
-            Assert.AreEqual(10f * Mathf.Pow(GlassTuning.Slide.DecayBase, dt), b.Velocity.X, 1e-3f,
-                "kernel applies shipped SlideDecayBase, not legacy Settings.SlideDecayBase");
+            Assert.AreEqual(10f * Mathf.Pow(m_Board.Settings.SlideDecayBase, dt), b.Velocity.X, 1e-3f,
+                "kernel applies BoardSettings.SlideDecayBase");
             Assert.AreEqual(0f, b.Velocity.Y, 1e-4f);
 
-            GlassBoardTestDriver.SetKernelVelocityPhys(m_Board, cup.PhysicsHandle, new GlassVec2(GlassTuning.Slide.RestSpeed * 0.5f, 0f));
+            GlassBoardTestDriver.SetKernelVelocityPhys(m_Board, cup.PhysicsHandle, new GlassVec2(m_Board.Settings.RestSpeed * 0.5f, 0f));
             m_Board.Simulation.StepOnce(dt);
             m_Board.Simulation.TryGetBody(cup.PhysicsHandle, out b);
             Assert.AreEqual(0f, b.Velocity.X, 1e-5f, "below kernel restSpeed snaps velocity to zero");
@@ -384,6 +384,57 @@ namespace JuiceZuneloCash.Tests
             Assert.IsTrue(fuse.Finished);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void BombKeepsShooterPoseAndRangeTracksPhysics(bool capsule)
+        {
+            m_Board.Settings.UseCapsuleCollision = capsule;
+            m_Board.Settings.CollisionLiftPixels = 18f;
+            m_Board.Settings.CollisionOffsetXPixels = 5f;
+            m_Board.ArmBomb();
+            Vector3 armed = m_Board.transform.Find("Table/ShooterCup").position;
+            m_Board.Launch();
+            var bomb = FindActiveBomb();
+            Assert.Less(Vector3.Distance(armed, bomb.transform.Find("Visual").position), 0.001f);
+            GlassBoardTestDriver.Step(m_Board, 8);
+            bomb.TickFuse(1.2f);
+            Assert.IsTrue(m_Board.Simulation.TryGetBody(bomb.PhysicsHandle, out GlassBody body));
+            GlassVec2 p = m_Board.Mapping.ToUnity(capsule ? body.Position : body.FootCenter);
+            Vector2 ground = new Vector2(p.X, p.Y) - (capsule ? Vector2.zero : new Vector2(0.05f, 0.18f));
+            Assert.Less(Vector2.Distance(ground, bomb.RangeRenderer.transform.position), 0.001f);
+            Assert.Less(Vector2.Distance(ground, m_Board.GetSimUnityPosition(body.Handle, Vector2.zero)), 0.001f);
+            Assert.AreEqual(CupLayerManager.ComputeSortingOrder(ground.y),
+                bomb.transform.Find("Visual").GetComponent<SpriteRenderer>().sortingOrder);
+        }
+
+        [Test]
+        public void BombWarningUsesPlayTimeAndStopsWhenBoardIsPaused()
+        {
+            m_Board.ArmBomb();
+            m_Board.Launch();
+            BombBehaviour bomb = FindActiveBomb();
+            Assert.AreEqual(2f, bomb.Fuse.FuseSeconds);
+            Assert.IsNotNull(bomb.transform.Find("Shadow").GetComponent<SpriteRenderer>().sprite);
+            Assert.Greater(bomb.transform.Find("Visual").GetComponent<SpriteRenderer>().sortingOrder,
+                CupLayerManager.MinShadowSortingOrder);
+            bomb.TickFuse(0.85f);
+            Assert.IsFalse(bomb.RangeRenderer.enabled);
+            m_Board.SetPaused(true);
+            bomb.TickFuse(3f);
+            Assert.AreEqual(0.85f, bomb.Fuse.Elapsed);
+            m_Board.SetPaused(false);
+            bomb.TickFuse(0.12f);
+            Assert.IsTrue(bomb.RangeRenderer.enabled);
+            Assert.That(bomb.RangeRenderer.color.a, Is.InRange(0.01f, 0.99f));
+            bomb.TickFuse(1f);
+            Assert.AreEqual(Color.white, bomb.RangeRenderer.color);
+            Assert.AreEqual(1, m_Board.AliveBombCount);
+            bomb.TickFuse(0.05f);
+            Assert.AreEqual(0, m_Board.AliveBombCount);
+            Assert.IsFalse(m_Board.transform.Find("Table/Explosion").GetComponent<SpriteRenderer>().enabled,
+                "the warning ring must not replay after detonation");
+        }
+
         [Test]
         public void BombAirLaunchExplodesOnFixedFuseAndShowsMatchingRangeRing()
         {
@@ -405,22 +456,23 @@ namespace JuiceZuneloCash.Tests
             // Position the kernel bomb body at the cup so blast center maps onto nearCupViewPos.
             Assert.IsTrue(m_Board.Simulation.TryGetBody(bomb.PhysicsHandle, out GlassBody bombBody));
             m_Board.Simulation.TryGetBody(nearCup.PhysicsHandle, out GlassBody cupBody);
-            GlassVec2 bombPosPhys = m_Board.Mapping.ToPhysics(new GlassVec2(nearCupViewPos.x, nearCupViewPos.y));
+            GlassVec2 bombPosPhys = cupBody.FootCenter - bombBody.FootShift;
             bombBody.Position = bombPosPhys;
             bombBody.Velocity = default(GlassVec2);
             Assert.IsTrue(m_Board.Simulation.TryGetSlot(bomb.PhysicsHandle, out int bSlot));
             m_Board.Simulation.SetBodyAt(bSlot, bombBody);
-            bomb.transform.position = new Vector3(nearCupViewPos.x, nearCupViewPos.y, bomb.transform.position.z);
+            GlassBoardTestDriver.Drain(m_Board);
+            Assert.Less(Vector2.Distance(nearCupViewPos, bomb.Position), 0.001f, "same footprint, same blast center");
 
             Assert.IsFalse(bomb.Body.simulated, "bomb Rigidbody2D disabled");
             Assert.IsFalse(bomb.GetComponent<CircleCollider2D>().enabled, "bomb collider disabled");
             Assert.IsNotNull(bomb.RangeRenderer);
-            Assert.IsTrue(bomb.RangeRenderer.enabled, "range ring visible immediately from launch");
+            Assert.IsFalse(bomb.RangeRenderer.enabled, "no range ring in flight");
             Assert.AreEqual(Color.white, bomb.RangeRenderer.color, "range ring solid opaque white with original art color, no red flash or alpha fade");
 
-            bomb.TickFuse(0.4f);
-            Assert.IsTrue(bomb.RangeRenderer.enabled, "range ring still visible early in fuse before lead window");
-            bomb.TickFuse(0.7f);
+            bomb.TickFuse(0.3f);
+            Assert.IsFalse(bomb.RangeRenderer.enabled, "flight remains unobstructed");
+            bomb.TickFuse(0.8f);
             Assert.IsTrue(bomb.RangeRenderer.enabled, "range ring visible in lead window as well");
             Assert.AreEqual(GameArt.Explosion, bomb.RangeRenderer.sprite.name, "range ring reuses explosion_range art");
             Vector2 expectedRadii = m_Board.GetExplosionRadii(m_Board.Settings.BombExplosionRadius);
@@ -428,7 +480,7 @@ namespace JuiceZuneloCash.Tests
             float ringHeight = bomb.RangeRenderer.sprite.bounds.size.y * bomb.RangeRenderer.transform.lossyScale.y;
             Assert.AreEqual(2f * expectedRadii.x, ringDiameter, 0.001f, "ring horizontal diameter matches 2*rx");
             Assert.AreEqual(2f * expectedRadii.y, ringHeight, 0.001f, "ring vertical diameter matches 2*ry");
-            Assert.AreEqual(238f / 314f, ringHeight / ringDiameter, 0.001f, "ring preserves explosion_range image aspect ratio");
+            Assert.AreEqual(0.60f, ringHeight / ringDiameter, 0.001f, "ring matches table perspective");
             Assert.AreEqual(Color.white, bomb.RangeRenderer.color, "range ring stays solid opaque white without pulsing");
 
             int explodedEvents = 0;
@@ -482,6 +534,22 @@ namespace JuiceZuneloCash.Tests
         }
 
         [Test]
+        public void BombClearsGlassOverlappingTheShortAxisButSparesGlassBeyondIt()
+        {
+            Vector2 center = new Vector2(2.7f, 5f);
+            float radius = m_Board.Settings.BombExplosionRadius;
+            float cupRadius = GlassTierCatalog.Get(2).RimRadius * m_Board.Mapping.UnityPerPhysics;
+            float edge = radius * m_Board.Settings.BombRangeAspect + cupRadius;
+            var overlap = m_Board.SpawnElement(2, center + Vector2.up * (edge - 0.02f));
+            var outside = m_Board.SpawnElement(2, center + Vector2.down * (edge + 0.02f));
+
+            m_Board.Explode(center, radius);
+
+            Assert.IsTrue(overlap == null);
+            Assert.IsTrue(outside != null && outside.IsAlive);
+        }
+
+        [Test]
         public void ExplosionClearsInnerEllipseAndAppliesRadialKernelImpulse()
         {
             float radius = m_Board.Settings.BombExplosionRadius;
@@ -490,7 +558,9 @@ namespace JuiceZuneloCash.Tests
 
             GlassVec2 cuv = m_Board.Mapping.ToUnity(new GlassVec2(0f, 0f));
             Vector2 center = new Vector2(cuv.X, cuv.Y);
-            GlassVec2 centerPhys = m_Board.Mapping.ToPhysics(new GlassVec2(center.x, center.y));
+            GlassVec2 centerPhys = m_Board.Mapping.ToPhysics(new GlassVec2(
+                center.x + m_Board.Settings.CollisionOffsetXPixels / BoardSettings.PixelsPerUnit,
+                center.y + m_Board.Settings.CollisionLiftPixels / BoardSettings.PixelsPerUnit));
             m_Board.Settings.BombBlastForce = 4.5f;
 
             GlassBody t2t = GlassBody.Create(0, 2, default(GlassVec2), default(GlassVec2), 1f);
@@ -613,6 +683,9 @@ namespace JuiceZuneloCash.Tests
                 MergeElement view = FindCupViewByHandle(b.Handle);
                 Assert.IsNotNull(view);
                 GlassVec2 expectedU = m_Board.Mapping.ToUnity(b.FootCenter);
+                expectedU.X -= m_Board.Settings.CollisionOffsetXPixels / BoardSettings.PixelsPerUnit;
+                expectedU.Y -= m_Board.Settings.CollisionLiftPixels / BoardSettings.PixelsPerUnit;
+                Assert.Less(Vector2.Distance(positions[i], view.transform.position), 1e-4f);
                 Assert.AreEqual(expectedU.X, view.transform.position.x, 1e-4f, "view root X equals FootCenter mapping");
                 Assert.AreEqual(expectedU.Y, view.transform.position.y, 1e-4f, "view root Y equals FootCenter mapping");
             }
@@ -662,7 +735,7 @@ namespace JuiceZuneloCash.Tests
 
             m_Board.Simulation.TryGetBody(launched.PhysicsHandle, out GlassBody b);
             Assert.AreEqual(expectedRoot.x, m_Board.Mapping.ToUnity(b.FootCenter).X, 1e-4f, "FootCenter maps to expected launch root X");
-            Assert.AreEqual(expectedRoot.y, m_Board.Mapping.ToUnity(b.FootCenter).Y, 1e-4f, "FootCenter maps to expected launch root Y");
+            Assert.AreEqual(expectedRoot.y + m_Board.Settings.CollisionLiftPixels / BoardSettings.PixelsPerUnit, m_Board.Mapping.ToUnity(b.FootCenter).Y, 1e-4f, "FootCenter maps to expected launch root Y");
         }
 
         private MergeElement FindCupViewByHandle(int handle)
