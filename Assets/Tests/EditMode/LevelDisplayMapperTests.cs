@@ -265,17 +265,27 @@ namespace JuiceZuneloCash.Tests
         [Test]
         public void LevelStartHintFollowsTheStage()
         {
-            Assert.AreEqual("3 levels left to withdraw all instantly", WithdrawCopy.GetLevelStartHint(_withdraw, DisplayForActual(5)));
-            Assert.AreEqual("1 level left to withdraw all instantly", WithdrawCopy.GetLevelStartHint(_withdraw, DisplayForActual(11)));
+            LevelDisplayInfo level5 = DisplayForActual(5);
+            Assert.AreEqual("Level 4", WithdrawCopy.GetLevelStartHintTarget(_withdraw, level5));
+            Assert.IsFalse(WithdrawCopy.IsLevelStartHintReady(_withdraw));
+            Assert.AreEqual("Level 4 left to withdraw all instantly", WithdrawCopy.GetLevelStartHint(_withdraw, level5));
+            Assert.AreEqual("Level 2", WithdrawCopy.GetLevelStartHintTarget(_withdraw, DisplayForActual(11)));
+            Assert.AreEqual("Level 8", WithdrawCopy.GetLevelStartHintTarget(_withdraw, DisplayForActual(1)), "首个大等级显示完整目标 Level 8");
+
+            _withdraw.NotifyPlayerLevel(30);
+            Assert.IsTrue(WithdrawCopy.IsLevelStartHintReady(_withdraw));
+            Assert.AreEqual(string.Empty, WithdrawCopy.GetLevelStartHintTarget(_withdraw, DisplayForActual(30)));
             Assert.AreEqual("You can now withdraw cash.", WithdrawCopy.GetLevelStartHint(_withdraw, DisplayForActual(30)));
 
             AdvancePastLevelStage();
             _withdraw.AddPlaySeconds(2160);
-            Assert.AreEqual("24 mins left to withdraw all instantly", WithdrawCopy.GetLevelStartHint(_withdraw, DisplayForActual(30)));
+            Assert.AreEqual("24 minutes", WithdrawCopy.GetLevelStartHintTarget(_withdraw, DisplayForActual(30)));
+            Assert.AreEqual("24 minutes left to withdraw all instantly", WithdrawCopy.GetLevelStartHint(_withdraw, DisplayForActual(30)));
             _withdraw.AddPlaySeconds(4680);
             Assert.AreEqual("You can now withdraw cash.", WithdrawCopy.GetLevelStartHint(_withdraw, DisplayForActual(30)));
 
             _withdraw.Advance();
+            Assert.AreEqual("$1,000", WithdrawCopy.GetLevelStartHintTarget(_withdraw, DisplayForActual(30)));
             Assert.AreEqual("$1,000 left to withdraw all instantly", WithdrawCopy.GetLevelStartHint(_withdraw, DisplayForActual(30)));
             _withdraw.RegisterIdentityProgress(1000);
             Assert.AreEqual("You can now withdraw cash.", WithdrawCopy.GetLevelStartHint(_withdraw, DisplayForActual(30)));

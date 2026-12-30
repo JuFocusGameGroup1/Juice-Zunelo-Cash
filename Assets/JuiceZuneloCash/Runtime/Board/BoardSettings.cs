@@ -76,7 +76,7 @@ namespace JuiceZuneloCash.Runtime.Board
 
         /// <summary>Default shooter X (design px); slides left/right during play and resets on ClearBoard.</summary>
         public float ShooterX = 272f;
-        /// <summary>Fixed shooter row (design px from top); launch direction is always straight up.</summary>
+        /// <summary>Fixed shooter row (design px from top); position slides left/right, direction tilts slightly toward the rail vanishing point by AimConvergenceScale.</summary>
         public float ShooterY = 826f;
 
         // ---- Cups --------------------------------------------------------------
@@ -89,6 +89,9 @@ namespace JuiceZuneloCash.Runtime.Board
         [Min(0.005f)]
         [Tooltip("瞄准线宽度（世界单位，0.04 对应 4 个设计像素），瞄准线长度根据前方碰撞距离自动计算。")]
         public float AimLineWidth = 0.04f;
+        [Range(0f, 2f)]
+        [Tooltip("瞄准线与发射方向向桌面侧边消失点内倾的强度：1=与 Juice 一致（左右移动时轻微向中心倾），0=始终竖直向上。")]
+        public float AimConvergenceScale = 1f;
 
         [Header("Collision Mode (碰撞模式)")]
         [Tooltip("关闭=Juice 原版椭圆足印碰撞 PairFootprint（默认，最接近原版摩擦/碰撞方向）；开启=与 Cup.prefab 一致的胶囊碰撞（Capsule）。")]

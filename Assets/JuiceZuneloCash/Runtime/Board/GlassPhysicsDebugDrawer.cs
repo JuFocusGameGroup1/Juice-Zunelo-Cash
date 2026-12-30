@@ -33,7 +33,7 @@ namespace JuiceZuneloCash.Runtime.Board
 
         public float LineWidthPixels { get; set; } = 2.5f;
 
-        public bool ShowFloatingPanel { get; set; } = true;
+        public bool ShowFloatingPanel { get; set; } = false;
 
         public bool ShowFuseRange { get; set; }
 
@@ -125,6 +125,10 @@ namespace JuiceZuneloCash.Runtime.Board
         private void Update()
         {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (Input.GetKeyDown(KeyCode.F2))
+            {
+                ShowFloatingPanel = !ShowFloatingPanel;
+            }
             if (Input.GetKeyDown(KeyCode.F3))
             {
                 ShowShapes = !ShowShapes;
@@ -528,7 +532,7 @@ namespace JuiceZuneloCash.Runtime.Board
                 GUI.color = prevColor;
                 GUI.Box(boxRect, GUIContent.none);
 
-                GUI.Label(new Rect(x + 10f, 16f, w - 70f, 22f), "Physics Debug (F3/F4)", _styleTitle);
+                GUI.Label(new Rect(x + 10f, 16f, w - 70f, 22f), "Physics Debug (F2/F3/F4)", _styleTitle);
 
                 GUI.backgroundColor = prevBg;
                 if (GUI.Button(new Rect(x + w - 56f, 16f, 46f, 22f), "Hide", _styleSmall))

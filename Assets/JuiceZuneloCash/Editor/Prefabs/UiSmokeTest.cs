@@ -269,9 +269,9 @@ namespace JuiceZuneloCash.EditorTools
             Add("02_level_hint", 0.3f, () => Click("Frame/Start", Popup<TutorialPopup>()),
                 () => Require(Popup<LevelStartHintPopup>() != null, "LevelStartHintPopup expected"));
 
-            Add("03_hud", 0.4f, () => Click("Frame", Popup<LevelStartHintPopup>()),
+            Add("03_hud", 2.8f, null,
                 () => Require(!AnyPopup && EventSystem.current != null && Object.FindObjectsOfType<EventSystem>().Length == 1
-                              && !Ui.IsModalOpen && Board.IsInputEnabled, "HUD should be alone with one EventSystem"));
+                              && !Ui.IsModalOpen && Board.IsInputEnabled, "HUD should be alone with one EventSystem once the level hint auto-closes"));
 
             Add("04_settings", 0.3f, () => Click("Settings", Hud()), () => Require(Popup<SettingsPopup>() != null, "SettingsPopup expected"));
 
@@ -463,8 +463,8 @@ namespace JuiceZuneloCash.EditorTools
             Add("38_new_game_hint", 0.3f, () => Click("Frame/Start", Popup<TutorialPopup>()),
                 () => Require(Popup<LevelStartHintPopup>() != null, "LevelStartHintPopup expected"));
 
-            Add("39_new_game_hud", 0.4f, () => Click("Frame", Popup<LevelStartHintPopup>()),
-                () => Require(!AnyPopup && !Ui.IsModalOpen, "HUD should be free"));
+            Add("39_new_game_hud", 2.8f, null,
+                () => Require(!AnyPopup && !Ui.IsModalOpen, "HUD should be free once the level hint auto-closes"));
         }
 
         private static void Add(string name, float settle, Action act, Func<string> check)

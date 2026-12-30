@@ -565,7 +565,7 @@ namespace JuiceZuneloCash.EditorTools
             return popup.Root.gameObject;
         }
 
-        /// <summary>关卡开始提示 (画板 1): the cash balance on the blue pill, one body text with \n; tapping the card dismisses it.</summary>
+        /// <summary>关卡开始提示: 余额 + 目标数值 / left to withdraw all instantly（或达成提示），自动左入右出，不可点击关闭。</summary>
         public static GameObject LevelStartHintPopup(GameArt art)
         {
             RectTransform root = UiBuilder.Fill("LevelStartHintPopup", null);
@@ -574,23 +574,41 @@ namespace JuiceZuneloCash.EditorTools
             dim.raycastTarget = true;
             var view = root.gameObject.AddComponent<LevelStartHintPopup>();
 
-            // The flying-cash pile sits behind the pill at the top of the frame: a sibling drawn before it.
-            UiBuilder.Pic("Money", root, art.Get(GameArt.Money), 82.4f, 217f, 319f, 199f);
+            RectTransform money = UiBuilder.Pic("Money", root, art.Get(GameArt.Money), 0f, 0f, 399f, 249f).rectTransform;
+            money.anchorMin = money.anchorMax = money.pivot = new Vector2(0.5f, 0.5f);
+            money.anchoredPosition = new Vector2(0f, 198f);
 
-            RectTransform frame = UiBuilder.Rect("Frame", root, 10.5f, 337.5f, 511f, 302f);
-            UiBuilder.CenterPivotKeepLayout(frame);
+            RectTransform frame = UiBuilder.Rect("Frame", root, 0f, 0f, 511f, 302f);
+            frame.anchorMin = frame.anchorMax = frame.pivot = new Vector2(0.5f, 0.5f);
+            frame.anchoredPosition = new Vector2(0f, 54f);
             Image frameImage = frame.gameObject.AddComponent<Image>();
             frameImage.sprite = art.Get(GameArt.FrameTips);
             frameImage.raycastTarget = true;
-            UiBuilder.TapTarget(frameImage);
 
-            UiBuilder.TxtIn("Amount", frame, "$0", Cap(22f), TextAnchor.MiddleCenter, UiKit.Yellow, FontStyle.Bold, 97f, -6f, 320f, 92f)
-                .Outlined(new Color(0.95f, 0.5f, 0.1f), new Vector2(1.6f, -1.6f))
-                .BestFit(22, Cap(22f));
-            Text body = UiBuilder.TxtIn("Body", frame, "Win <color=#5CC21F>96 more levels</color> to\nwithdraw <color=#F08A1E>$0</color> instantly!",
-                Cap(18f), TextAnchor.MiddleCenter, UiKit.Ink, FontStyle.Bold, 30f, 102.3f, 451f, 84f);
-            body.rectTransform.anchoredPosition = new Vector2(30f, -102.3f);
-            body.BestFit(20, Cap(18f));
+            Text amount = UiBuilder.TxtIn("Amount", frame, "$0", Cap(22f), TextAnchor.MiddleCenter, UiKit.Yellow, FontStyle.Bold, 0f, 0f, 320f, 92f)
+                .Outlined(new Color(0.95f, 0.5f, 0.1f), new Vector2(1.6f, -1.6f));
+            amount.BestFit(22, 60);
+            amount.rectTransform.anchorMin = amount.rectTransform.anchorMax = new Vector2(0.5f, 1f);
+            amount.rectTransform.pivot = new Vector2(0.5f, 0.5f);
+            amount.rectTransform.anchoredPosition = new Vector2(0f, -46f);
+
+            Color orange = new Color(0.9098f, 0.5137f, 0.1725f, 1f);
+            Color blue = new Color(0.2667f, 0.4392f, 0.8157f, 1f);
+            Text target = CenteredLabel("Target", frame, "Level 8", 30, orange);
+            target.BestFit(18, 30);
+            target.rectTransform.anchoredPosition = new Vector2(0f, -2f);
+            target.rectTransform.sizeDelta = new Vector2(420f, 42f);
+
+            Text hint = CenteredLabel("Hint", frame, WithdrawCopy.LevelStartHintTail, 24, blue);
+            hint.BestFit(15, 24);
+            hint.rectTransform.anchoredPosition = new Vector2(0f, -40f);
+            hint.rectTransform.sizeDelta = new Vector2(420f, 36f);
+
+            Text ready = CenteredLabel("ReadyHint", frame, WithdrawCopy.LevelComplete, 24, blue);
+            ready.BestFit(15, 24);
+            ready.rectTransform.anchoredPosition = new Vector2(0f, -21f);
+            ready.rectTransform.sizeDelta = new Vector2(400f, 44f);
+            ready.gameObject.SetActive(false);
 
             view.CollectReferences();
             return root.gameObject;
@@ -687,6 +705,14 @@ namespace JuiceZuneloCash.EditorTools
         }
 
         /// <summary>The peach label pill at the bottom of a frm_levelup card.</summary>
+        private static Text CenteredLabel(string name, Transform parent, string text, float fontSize, Color color)
+        {
+            Text label = UiBuilder.TxtIn(name, parent, text, fontSize, TextAnchor.MiddleCenter, color, FontStyle.Normal, 0f, 0f, 451f, 40f);
+            label.lineSpacing = 1f;
+            label.rectTransform.anchorMin = label.rectTransform.anchorMax = label.rectTransform.pivot = new Vector2(0.5f, 0.5f);
+            return label;
+        }
+
         private static void CardLabel(Transform card, GameArt art, string text)
         {
             UiBuilder.Pic("LabelPill", card, art.Get(GameArt.LevelPill), 112f, 149f, 205f, 41.5f);

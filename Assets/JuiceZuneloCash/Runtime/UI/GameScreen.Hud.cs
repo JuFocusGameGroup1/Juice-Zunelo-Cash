@@ -21,10 +21,7 @@ namespace JuiceZuneloCash.Runtime.UI
 
             if (_levelFill != null) _levelFill.fillAmount = state.LevelBarFill;
             if (_levelText != null) _levelText.text = state.LevelText;
-            if (_levelBadgeText != null && _levelBadgeText.Length > 1 && _levelBadgeText[1] != null)
-            {
-                _levelBadgeText[1].text = state.BadgeLevelText;
-            }
+            ApplyLevelBoardRule(state.IsFirstBigLevel, state.BadgeLevelText);
             if (_levelTargetText != null && _levelTargetText.Length > 1 && _levelTargetText[1] != null)
             {
                 _levelTargetText[1].text = state.BadgeTargetText;
@@ -43,6 +40,73 @@ namespace JuiceZuneloCash.Runtime.UI
             }
 
             ApplyBubbleSnapshot(state.BubbleState, state.BubbleSignature);
+        }
+
+        private GameObject _startLv1Badge;
+        private bool _startLv1BadgeBuilt;
+
+        /// <summary>
+        /// 第一级（Lv1）时 StarCoin 隐藏，在 StarCoin 位置显示 Lv1 徽章副本，原 LevelBadge 显示 Lv2；
+        /// 第二级起恢复 StarCoin 显示并隐藏副本，LevelBadge 按原映射等级显示。
+        /// </summary>
+        private void ApplyLevelBoardRule(bool isFirstLevel, string normalBadgeText)
+        {
+            Transform starCoinNode = transform.Find("LevelBoard/StarCoin");
+            Transform levelBadgeNode = transform.Find("LevelBoard/LevelBadge");
+            if (levelBadgeNode == null)
+            {
+                return;
+            }
+
+            if (!_startLv1BadgeBuilt && starCoinNode != null)
+            {
+                EnsureStartLv1Badge((RectTransform)levelBadgeNode, (RectTransform)starCoinNode);
+            }
+
+            if (starCoinNode != null)
+            {
+                starCoinNode.gameObject.SetActive(!isFirstLevel);
+            }
+            if (_startLv1Badge != null)
+            {
+                _startLv1Badge.SetActive(isFirstLevel);
+            }
+
+            Text numText = _levelBadgeText != null && _levelBadgeText.Length > 1 ? _levelBadgeText[1] : null;
+            if (numText != null)
+            {
+                numText.text = isFirstLevel ? "2" : normalBadgeText;
+            }
+        }
+
+        private void EnsureStartLv1Badge(RectTransform levelBadgeRt, RectTransform starCoinRt)
+        {
+            _startLv1BadgeBuilt = true;
+            var clone = Instantiate(levelBadgeRt.gameObject, levelBadgeRt.parent, false);
+            clone.name = "LevelBadgeLv1";
+            RectTransform cloneRt = (RectTransform)clone.transform;
+            cloneRt.anchorMin = starCoinRt.anchorMin;
+            cloneRt.anchorMax = starCoinRt.anchorMax;
+            cloneRt.pivot = starCoinRt.pivot;
+            cloneRt.anchoredPosition = starCoinRt.anchoredPosition;
+            cloneRt.sizeDelta = levelBadgeRt.sizeDelta;
+            cloneRt.localScale = Vector3.one;
+
+            // 只保留徽章框 + Lv / 1，隐藏下方的小进度底框和小进度文字
+            Transform littleText = cloneRt.Find("LittleText");
+            if (littleText != null) littleText.gameObject.SetActive(false);
+            foreach (Transform child in cloneRt)
+            {
+                if (child.name.StartsWith("Image") && child.GetComponent<Image>() != null)
+                {
+                    child.gameObject.SetActive(false);
+                }
+            }
+
+            Text t1 = cloneRt.Find("Text1")?.GetComponent<Text>();
+            if (t1 != null) t1.text = "1";
+            _startLv1Badge = clone;
+            _startLv1Badge.SetActive(false);
         }
 
         private void ApplyChainSnapshot(HudChainItem[] items)

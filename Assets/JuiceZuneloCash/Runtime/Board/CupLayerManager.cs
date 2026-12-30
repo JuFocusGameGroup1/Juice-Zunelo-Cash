@@ -5,9 +5,9 @@ namespace JuiceZuneloCash.Runtime.Board
 {
     /// <summary>
     /// Manages render order of Cups by world Position Y: higher Y renders earlier (further back),
-    /// lower Y renders later and covers higher-Y Cups. Cups are kept inside [MinCupSortingOrder,
-    /// MaxCupSortingOrder] so fixed board layers stay ordered around them: background (-11/-10) and
-    /// floor/fail lines (0) below cups, ShooterCup / AimLine / Explosion above cups. Updates in
+    /// lower Y renders later and covers higher-Y Cups. Fixed board layers around cups: background (-11/-10)
+    /// and floor/fail lines (0), then AimLine (10) below cup shadows (50~95) and all cups (100~1900);
+    /// cup shadows stay below all cups; ShooterCup (2000) / Explosion (2005) render above all cups. Updates in
     /// LateUpdate after physics movement so moving/falling cups re-sort every frame.
     /// </summary>
     [DefaultExecutionOrder(100)]
@@ -23,9 +23,10 @@ namespace JuiceZuneloCash.Runtime.Board
         /// <summary>100 order steps per world unit: 0.01 world unit (1 design pixel at 100 PPU) = 1 order step.</summary>
         public const float SortingOrdersPerUnit = 100f;
 
-        // Fixed board overlays kept above every Cup so cups never cover the shooter or aim line.
+        // Aim guide sits above floor/fail lines (0) but below cup shadows (50~95) and all cups (100~1900), like Juice AimGuide=100.
+        public const int AimLineSortingOrder = 10;
+        // Fixed board overlays kept above every Cup so cups never cover the shooter or explosion.
         public const int ShooterSortingOrder = 2000;
-        public const int AimLineSortingOrder = 2001;
         public const int ExplosionSortingOrder = 2005;
 
         private readonly List<MergeElement> _elements = new List<MergeElement>();

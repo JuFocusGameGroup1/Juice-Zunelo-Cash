@@ -35,8 +35,10 @@ namespace JuiceZuneloCash.Tests
             Assert.AreEqual(CupLayerManager.MaxCupSortingOrder, CupLayerManager.ComputeSortingOrder(-10000f), "very low Y clamps to Max");
             Assert.Greater(CupLayerManager.MinCupSortingOrder, 0, "cups stay above floor/fail lines at order 0");
             Assert.Less(CupLayerManager.MaxCupSortingOrder, CupLayerManager.ShooterSortingOrder, "shooter cup renders above all cups");
-            Assert.Less(CupLayerManager.ShooterSortingOrder, CupLayerManager.AimLineSortingOrder);
-            Assert.Less(CupLayerManager.AimLineSortingOrder, CupLayerManager.ExplosionSortingOrder);
+            Assert.Greater(CupLayerManager.AimLineSortingOrder, 0, "aim line stays above floor/fail lines");
+            Assert.Less(CupLayerManager.AimLineSortingOrder, CupLayerManager.MinShadowSortingOrder, "aim line renders below cup shadows");
+            Assert.Less(CupLayerManager.MaxShadowSortingOrder, CupLayerManager.MinCupSortingOrder, "cup shadows stay below all cups");
+            Assert.Less(CupLayerManager.ShooterSortingOrder, CupLayerManager.ExplosionSortingOrder);
         }
 
         [Test]

@@ -589,6 +589,7 @@ namespace JuiceZuneloCash.Tests
             Camera cam = m_BoardObject.GetComponentInChildren<Camera>(true);
             cam.orthographic = true;
             cam.pixelRect = new Rect(0f, 0f, 540f, 1080f);
+            m_Board.Settings.AimConvergenceScale = 0f;
 
             float baseY = m_Board.ShooterPosition.y;
             float targetX = m_Board.ShooterPosition.x + 1.1f;

@@ -141,41 +141,58 @@ namespace JuiceZuneloCash.Core.Withdraw
             }
         }
 
-        /// <summary>
-        /// 关卡开始提示内容随阶段: 剩余等级数 / 剩余时间 / 剩余金额 + "left to withdraw all instantly";
-        /// 阶段完成时显示 You can now withdraw cash.
-        /// </summary>
-        public static string GetLevelStartHint(WithdrawController withdraw, in LevelDisplayInfo display)
+        public const string LevelStartHintTail = "left to withdraw all instantly";
+
+        /// <summary>当前提现阶段的目标是否已达成（对齐 Casual LevelStartNode 的 CanWithdraw）。</summary>
+        public static bool IsLevelStartHintReady(WithdrawController withdraw)
         {
             switch (withdraw.Stage)
             {
-                case WithdrawStage.LevelRequirement:
-                    if (withdraw.IsLevelRequirementMet)
-                    {
-                        return LevelComplete;
-                    }
+                case WithdrawStage.LevelRequirement: return withdraw.IsLevelRequirementMet;
+                case WithdrawStage.Eligibility: return withdraw.IsEligibilityMet;
+                default: return withdraw.IsIdentityMet;
+            }
+        }
 
-                    return Plural(display.LevelsLeft, "level") + " left to withdraw all instantly";
+        /// <summary>
+        /// 关卡开始提示的目标数值行（对齐 Casual LevelStartNode.remainingLabel）:
+        /// 等级阶段 "Level {n}"、时长阶段 "{m} minutes"、身份金额阶段剩余金额；目标已达成时为空串。
+        /// </summary>
+        public static string GetLevelStartHintTarget(WithdrawController withdraw, in LevelDisplayInfo display)
+        {
+            if (IsLevelStartHintReady(withdraw))
+            {
+                return string.Empty;
+            }
+
+            switch (withdraw.Stage)
+            {
+                case WithdrawStage.LevelRequirement:
+                    // 对齐 Casual TargetMainLevel - Max(cycleStartMainLevel, MainLevel - 1)；
+                    // JZC 表2 的 display.Level 起点为 LevelStageStartBigLevel（比 Casual 的 MainLevel 小 1）。
+                    int remainingBig = withdraw.IsFirstWithdrawal
+                        ? display.TargetLevel - (display.Level - 1)
+                        : display.TargetLevel - display.Level;
+                    return string.Format(CultureInfo.InvariantCulture, "Level {0}", Math.Max(0, remainingBig));
 
                 case WithdrawStage.Eligibility:
-                    if (withdraw.IsEligibilityMet)
-                    {
-                        return LevelComplete;
-                    }
-
-                    return Plural((int)Math.Ceiling(withdraw.DisplayMinutesRemaining), "min") + " left to withdraw all instantly";
-
-                case WithdrawStage.IdentityVerification:
-                    if (withdraw.IsIdentityMet)
-                    {
-                        return LevelComplete;
-                    }
-
-                    return FormatCash(withdraw.RemainingIdentityAmount) + " left to withdraw all instantly";
+                    int minutes = (int)Math.Ceiling(Math.Max(0, withdraw.DisplayMinutesRemaining - 1e-6));
+                    return string.Format(CultureInfo.InvariantCulture, "{0} minutes", minutes);
 
                 default:
-                    return "Withdrawal in review";
+                    return FormatCash(withdraw.RemainingIdentityAmount);
             }
+        }
+
+        /// <summary>
+        /// 关卡开始提示文案（对齐 Casual LevelStartNode）：目标数值 + "left to withdraw all instantly"；
+        /// 阶段目标达成时显示 You can now withdraw cash.
+        /// </summary>
+        public static string GetLevelStartHint(WithdrawController withdraw, in LevelDisplayInfo display)
+        {
+            return IsLevelStartHintReady(withdraw)
+                ? LevelComplete
+                : GetLevelStartHintTarget(withdraw, display) + " " + LevelStartHintTail;
         }
 
         /// <summary>"Earn $1,000 more to verify your identity."</summary>

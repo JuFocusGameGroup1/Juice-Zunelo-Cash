@@ -319,6 +319,7 @@ namespace JuiceZuneloCash.Runtime.UI
             {
                 _withdraw.Refresh(_session);
             }
+            RefreshLevelStartHint();
         }
 
         private void OnRewardClaimed(ClaimResult result)
@@ -526,12 +527,12 @@ namespace JuiceZuneloCash.Runtime.UI
 
         private void OnTargetConfirmed(MergeElement element, ItemType item)
         {
-            if (_session.TryUseItem(item))
+            if (_board != null && _board.ApplyTargetedItem(element, item))
             {
-                _board.ApplyTargetedItem(element, item);
+                _session.TryUseItem(item);
             }
 
-            _board.CancelTargeting();
+            _board?.CancelTargeting();
         }
 
         public void OnWithdrawNowClicked()
@@ -639,37 +640,20 @@ namespace JuiceZuneloCash.Runtime.UI
 
         private void ShowLevelStartHint()
         {
-            // 标题标注现有金额; 内容随阶段 (画板 1: "Win 96 more levels\nto withdraw $ 7.55 instantly!")
+            LevelStartHintPopup popup = _popups.Replace<LevelStartHintPopup>();
+            RefreshLevelStartHint(popup);
+        }
+
+        private void RefreshLevelStartHint(LevelStartHintPopup popup = null)
+        {
+            if (_session == null || _popups == null) return;
+            if (popup == null) popup = _popups.GetComponentInChildren<LevelStartHintPopup>(false);
+            if (popup == null) return;
+
             WithdrawController withdraw = _session.Withdraw;
             LevelDisplayInfo display = _session.GetLevelDisplay();
             string balance = WithdrawCopy.FormatCash(_session.Wallet.Balance);
-            _popups.Replace<LevelStartHintPopup>()?.Bind(balance, StageHintText(withdraw, display, balance));
-        }
-
-        private static string StageHintText(WithdrawController withdraw, in LevelDisplayInfo display, string balance)
-        {
-            const string Green = "<color=#5CC21F>";
-            const string Orange = "<color=#F08A1E>";
-            string tail = "withdraw " + Orange + balance + "</color> instantly!";
-            switch (withdraw.Stage)
-            {
-                case WithdrawStage.LevelRequirement when !withdraw.IsLevelRequirementMet:
-                    int levels = display.LevelsLeft;
-                    return "Win " + Green + levels + (levels == 1 ? " more level</color>\nto " : " more levels</color>\nto ") + tail;
-
-                case WithdrawStage.Eligibility when !withdraw.IsEligibilityMet:
-                    int minutes = (int)Math.Ceiling(withdraw.DisplayMinutesRemaining);
-                    return "Play " + Green + minutes + (minutes == 1 ? " more minute</color>\nto " : " more minutes</color>\nto ") + tail;
-
-                case WithdrawStage.IdentityVerification when !withdraw.IsIdentityMet:
-                    return "Win " + Green + WithdrawCopy.FormatCash(withdraw.RemainingIdentityAmount) + "</color> more to\nwithdraw all instantly!";
-
-                case WithdrawStage.Review:
-                    return "Your withdrawal is\nbeing processed...";
-
-                default:
-                    return "You can now withdraw\n" + Orange + balance + "</color> instantly!";
-            }
+            popup.Bind(balance, WithdrawCopy.GetLevelStartHintTarget(withdraw, display), WithdrawCopy.IsLevelStartHintReady(withdraw));
         }
 
         private void TryShowRewardPopup()

@@ -163,8 +163,8 @@ namespace JuiceZuneloCash.EditorTools
             }
 
             EditorGUILayout.HelpBox(
-                "运行时物理 Debug（右上角悬浮面板 / F3 / F4，Game 视图与真机可见）：青色椭圆 = 单杯自身碰撞轮廓（PairShape 半轴减半，两椭圆相切即碰撞，非融合范围）；"
-                + "点 FuseGap 按钮开启品红轮廓 = 单杯融合检测参考轮廓（半轴加 EffectiveFuseGap/2，两品红轮廓相交即可能融合）；橙色=飞行中，白色线=接触与法线，品红连线=融合候选对。",
+                "运行时物理 Debug（Game 视图可见）：悬浮面板默认关闭，按 F2 或在下方点按钮打开；F3 直接切物理轮廓线框、F4 切接触显示，不依赖悬浮面板是否显示。"
+                + "青色椭圆 = 单杯碰撞轮廓（两椭圆相切即碰撞）；FuseGap 品红轮廓 = 融合参考范围。",
                 MessageType.None);
             using (new EditorGUI.DisabledScope(!Application.isPlaying))
             {
@@ -172,6 +172,10 @@ namespace JuiceZuneloCash.EditorTools
                 {
                     var dbg = board.PhysicsDebug;
                     dbg.ShowShapes = !dbg.ShowShapes;
+                }
+                if (GUILayout.Button(board.PhysicsDebug.ShowFloatingPanel ? "隐藏物理 Debug 悬浮面板 (F2)" : "显示物理 Debug 悬浮面板 (F2)"))
+                {
+                    board.PhysicsDebug.ShowFloatingPanel = !board.PhysicsDebug.ShowFloatingPanel;
                 }
             }
 

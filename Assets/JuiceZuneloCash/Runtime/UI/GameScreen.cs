@@ -354,7 +354,7 @@ namespace JuiceZuneloCash.Runtime.UI
             LevelDisplayInfo display = session.GetLevelDisplay();
             if (_levelFill != null) _levelFill.fillAmount = (float)session.Levels.ProgressToNextLevel;
             if (_levelText != null) _levelText.text = "Level " + session.Levels.Level;
-            if (_levelBadgeText.Length > 1 && _levelBadgeText[1] != null) _levelBadgeText[1].text = display.Level.ToString();
+            ApplyLevelBoardRule(display.Level == 1, display.Level.ToString());
             if (_levelTargetText.Length > 1 && _levelTargetText[1] != null) _levelTargetText[1].text = display.TargetLevel.ToString();
             if (_littleText != null) _littleText.text = display.SubLevelIndex + "/" + display.SubLevelCount;
         }
@@ -369,10 +369,13 @@ namespace JuiceZuneloCash.Runtime.UI
             ApplyProgressBubble(withdraw, session.GetLevelDisplay());
         }
 
-        /// <summary>主界面 Bubble 的阶段文案与显隐 (与底部 Toast 提示条互不影响; 规则在 WithdrawCopy.GetBubbleState)。</summary>
+        /// <summary>主界面 Bubble 只在可提现（Withdraw Now）时显示，其余阶段隐藏。</summary>
         private void ApplyProgressBubble(WithdrawController withdraw, in LevelDisplayInfo display)
         {
-            WithdrawCopy.BubbleState state = WithdrawCopy.GetBubbleState(withdraw, display);
+            bool withdrawReady = withdraw.IsStageRequirementMet && withdraw.Stage != WithdrawStage.Review;
+            WithdrawCopy.BubbleState state = withdrawReady
+                ? new WithdrawCopy.BubbleState(true, WithdrawCopy.WithdrawNow, string.Empty)
+                : new WithdrawCopy.BubbleState(false, string.Empty, string.Empty);
             _lastBubbleState = state;
 
             // Re-show on stage changes and on entering/leaving Withdraw Now; counter ticks alone don't reset the timer.

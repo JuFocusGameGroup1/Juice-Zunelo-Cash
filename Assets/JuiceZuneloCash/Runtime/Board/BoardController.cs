@@ -1224,11 +1224,11 @@ namespace JuiceZuneloCash.Runtime.Board
             {
                 if (_targetingItem.HasValue)
                 {
-                    if (Input.GetMouseButtonDown(1) || IsPointerOverUi())
+                    if (Input.GetMouseButtonDown(1))
                     {
                         CancelTargeting();
                     }
-                    else
+                    else if (Input.GetMouseButtonDown(0) && !IsPointerOverUi())
                     {
                         HandleTargetingTap();
                     }
@@ -1273,13 +1273,53 @@ namespace JuiceZuneloCash.Runtime.Board
             Vector2 lineSize = lineSprite != null ? lineSprite.bounds.size : new Vector2(0.04f, 3.325f);
             _aimLine.enabled = true;
             _aimLine.sortingOrder = CupLayerManager.AimLineSortingOrder;
-            // 方向固定朝上，只随发射位置左右平移；长度固定用贴图原始长度（localScale.y = 1），只调宽度
-            _aimLine.transform.position = ShooterPosition + Vector2.up * (radius + lineSize.y * 0.5f);
-            _aimLine.transform.rotation = Quaternion.identity;
-            _aimLine.transform.localScale = new Vector3(
-                lineSize.x > 0.0001f ? _settings.AimLineWidth / lineSize.x : 1f,
-                1f,
-                1f);
+            // 方向指向左右侧轨延长线消失点（按 AimConvergenceScale 内倾，与发射方向一致）；底端锚在发射杯上方，长度用贴图原长
+            Vector2 baseWorldPos = ShooterPosition + Vector2.up * radius;
+            Vector2 dir = ComputeAimDirection(baseWorldPos);
+            Quaternion rot = Quaternion.FromToRotation(Vector2.up, dir);
+            float scaleX = lineSize.x > 0.0001f ? _settings.AimLineWidth / lineSize.x : 1f;
+            Vector3 scale = new Vector3(scaleX, 1f, 1f);
+            Bounds b = lineSprite != null ? lineSprite.bounds : new Bounds(Vector3.zero, new Vector3(0.04f, 3.325f, 0f));
+            Vector3 localBottomMid = new Vector3(b.center.x * scale.x, b.min.y * scale.y, 0f);
+            Vector3 bottomOffsetWorld = rot * localBottomMid;
+            float lineZ = _aimLine.transform.position.z;
+            _aimLine.transform.position = new Vector3(baseWorldPos.x - bottomOffsetWorld.x, baseWorldPos.y - bottomOffsetWorld.y, lineZ);
+            _aimLine.transform.rotation = rot;
+            _aimLine.transform.localScale = scale;
+        }
+
+        private bool TryGetAimVanishingPoint(out Vector2 vpUnity)
+        {
+            vpUnity = Vector2.zero;
+            if (_sim == null || _mapping == null || _sim.Table == null) return false;
+            TableGeometry t = _sim.Table;
+            if (t.Corners == null || t.Corners.Length < 4) return false;
+
+            GlassVec2 nearL = t.Corners[3];
+            GlassVec2 farL = t.Corners[0];
+            GlassVec2 nearR = t.Corners[2];
+            GlassVec2 farR = t.Corners[1];
+
+            GlassVec2 d1 = farL - nearL;
+            GlassVec2 d2 = farR - nearR;
+            float denom = d1.X * d2.Y - d1.Y * d2.X;
+            if (Mathf.Abs(denom) < 1e-4f) return false;
+
+            float tParam = ((nearR.X - nearL.X) * d2.Y - (nearR.Y - nearL.Y) * d2.X) / denom;
+            GlassVec2 vpPhys = new GlassVec2(nearL.X + d1.X * tParam, nearL.Y + d1.Y * tParam);
+            GlassVec2 u = _mapping.ToUnity(vpPhys);
+            vpUnity = new Vector2(u.X, u.Y);
+            return true;
+        }
+
+        private Vector2 ComputeAimDirection(Vector2 fromWorldPos)
+        {
+            Vector2 fallback = Vector2.up;
+            if (!TryGetAimVanishingPoint(out Vector2 vp)) return fallback;
+            float scale = _settings != null ? Mathf.Max(0f, _settings.AimConvergenceScale) : 1f;
+            Vector2 delta = new Vector2((vp.x - fromWorldPos.x) * scale, vp.y - fromWorldPos.y);
+            if (delta.y <= 0.05f || delta.sqrMagnitude < 1e-8f) return fallback;
+            return delta.normalized;
         }
 
         private float ClampShooterWorldX(float worldX)
@@ -1373,7 +1413,8 @@ namespace JuiceZuneloCash.Runtime.Board
                 _launchCooldownUntil = Time.time + _settings.LaunchCooldown;
                 _lastPushAt = Time.time;
                 _bombArmed = false;
-                SpawnBomb(Vector2.up);
+                Vector2 launchDir = ComputeAimDirection(ShooterPosition);
+                SpawnBomb(launchDir);
                 BombArmedChanged?.Invoke(false);
                 Launched?.Invoke(0);
             }
@@ -1384,8 +1425,9 @@ namespace JuiceZuneloCash.Runtime.Board
                 int tier = _session.Dispenser.Pop(HasHighTier);
                 float speed = GlassBoardRules.LaunchSpeedForTier(tier);
                 Vector2 launchWorldPos = ShooterPosition + Vector2.up * 0.05f;
+                Vector2 dirU = ComputeAimDirection(launchWorldPos);
                 GlassVec2 physPos = PhysicsBodyPositionForViewRoot(launchWorldPos, tier);
-                int handle = _sim.Launch(tier, physPos, new GlassVec2(0f, speed));
+                int handle = _sim.Launch(tier, physPos, new GlassVec2(dirU.x * speed, dirU.y * speed));
                 if (_viewsByHandle.TryGetValue(handle, out MergeElement element) && element != null)
                 {
                     element.MarkLaunched();
@@ -1495,18 +1537,29 @@ namespace JuiceZuneloCash.Runtime.Board
                 {
                     GlassBody b = _sim.GetBodyAt(i);
                     if (b.Retired || b.IsBomb) continue;
-                    GlassVec2 cupU = _mapping.ToUnity(b.FootCenter);
-                    float dx = cupU.X - world.x;
-                    float dy = cupU.Y - world.y;
-                    float distSq = dx * dx + dy * dy;
-                    float hitRadius = Mathf.Max(0.15f, b.RimRadius * _mapping.UnityPerPhysics);
-                    if (distSq <= hitRadius * hitRadius && distSq < bestDistanceSq)
+                    if (!_viewsByHandle.TryGetValue(b.Handle, out MergeElement candidate) || candidate == null || !candidate.IsAlive)
                     {
-                        if (_viewsByHandle.TryGetValue(b.Handle, out MergeElement candidate) && candidate != null && candidate.IsAlive)
-                        {
-                            bestDistanceSq = distSq;
-                            best = candidate;
-                        }
+                        continue;
+                    }
+
+                    SpriteRenderer sr = candidate.Renderer;
+                    Bounds hitBounds = sr != null
+                        ? sr.bounds
+                        : new Bounds(candidate.transform.position, new Vector3(0.4f, 0.4f, 0.4f));
+                    hitBounds.Expand(0.08f);
+                    if (world.x < hitBounds.min.x || world.x > hitBounds.max.x ||
+                        world.y < hitBounds.min.y || world.y > hitBounds.max.y)
+                    {
+                        continue;
+                    }
+
+                    float dx = world.x - hitBounds.center.x;
+                    float dy = world.y - hitBounds.center.y;
+                    float distSq = dx * dx + dy * dy;
+                    if (distSq < bestDistanceSq)
+                    {
+                        bestDistanceSq = distSq;
+                        best = candidate;
                     }
                 }
             }
@@ -1526,7 +1579,7 @@ namespace JuiceZuneloCash.Runtime.Board
         {
             if (element == null || !element.IsAlive) return false;
 
-            if (element.PhysicsHandle > 0 && _sim != null && _sim.TryGetSlot(element.PhysicsHandle, out _))
+            if (element.PhysicsHandle > 0 && _sim != null && _sim.TryGetSlot(element.PhysicsHandle, out int slot))
             {
                 int handle = element.PhysicsHandle;
                 switch (item)
@@ -1544,7 +1597,13 @@ namespace JuiceZuneloCash.Runtime.Board
                         {
                             return false;
                         }
-                        _sim.SetTier(handle, newTier);
+
+                        Vector2 viewRootBefore = GetViewRootUnity(_sim.GetBodyAt(slot));
+                        if (!_sim.SetTier(handle, newTier))
+                        {
+                            return false;
+                        }
+                        _sim.GetBodyRef(slot).Position = PhysicsBodyPositionForViewRoot(viewRootBefore, newTier);
                         element.ApplyTier(newTier, _art);
                         SyncCapsuleToKernel(element);
                         if (_sim.TryGetBody(handle, out GlassBody upgradedBody))

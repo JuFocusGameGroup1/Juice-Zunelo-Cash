@@ -14,7 +14,10 @@ namespace JuiceZuneloCash.Presentation
             WithdrawController withdraw = session.Withdraw;
             LevelDisplayInfo display = session.GetLevelDisplay();
             bool withdrawReady = withdraw.IsStageRequirementMet && withdraw.Stage != WithdrawStage.Review;
-            WithdrawCopy.BubbleState bubble = WithdrawCopy.GetBubbleState(withdraw, display);
+            // Bubble 只在当前阶段可提现（Withdraw Now）时显示，其余阶段一律隐藏。
+            WithdrawCopy.BubbleState bubble = withdrawReady
+                ? new WithdrawCopy.BubbleState(true, WithdrawCopy.WithdrawNow, string.Empty)
+                : new WithdrawCopy.BubbleState(false, string.Empty, string.Empty);
 
             var state = new HudViewState
             {
@@ -27,11 +30,12 @@ namespace JuiceZuneloCash.Presentation
                 LevelText = "Level " + session.Levels.Level,
                 BadgeLevelText = display.Level.ToString(),
                 BadgeTargetText = display.TargetLevel.ToString(),
+                IsFirstBigLevel = display.Level == 1,
                 LittleText = display.SubLevelIndex + "/" + display.SubLevelCount,
                 ActualPlayerLevel = display.ActualPlayerLevel,
                 MergesToNextLevel = display.MergesToNextLevel,
                 BubbleState = bubble,
-                BubbleSignature = withdraw.Stage + "|" + (bubble.Visible && bubble.Line1 == WithdrawCopy.WithdrawNow),
+                BubbleSignature = withdraw.Stage + "|" + bubble.Visible,
                 NextTier = session.Dispenser.NextTier,
                 Chain = new HudChainItem[ChainTiers],
                 Items = new HudItemSlot[ItemTypes.Count]

@@ -28,7 +28,7 @@ namespace JuiceZuneloCash.EditorTools
         public const string GameBootPrefabPath = Folder + "/GameBoot.prefab";
 
         /// <summary>The popups that insist on a choice: tapping the backdrop must not close them.</summary>
-        private static readonly string[] ChoicePopups = { "FailPopup", "LevelUpPopup", "LuckyBonusPopup", "TutorialPopup" };
+        private static readonly string[] ChoicePopups = { "FailPopup", "LevelUpPopup", "LuckyBonusPopup", "TutorialPopup", "LevelStartHintPopup" };
 
         [MenuItem("Juice Zunelo Cash/Create Missing UI Prefabs", false, 20)]
         public static void CreateMissingMenu()
