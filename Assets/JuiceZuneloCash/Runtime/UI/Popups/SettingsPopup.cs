@@ -15,6 +15,7 @@ namespace JuiceZuneloCash.Runtime.UI
         [SerializeField] private Button _terms;
         [SerializeField] private Button _ok;
         [SerializeField] private Text _okLabel;
+        [SerializeField] private Button _clearSave;
 
         protected override void Collect()
         {
@@ -30,6 +31,7 @@ namespace JuiceZuneloCash.Runtime.UI
             _terms = Find<Button>("Frame/Terms");
             _ok = Find<Button>("Frame/OK");
             _okLabel = Find<Text>("Frame/OK/Label");
+            _clearSave = Find<Button>("Frame/ClearSave");
         }
 
         /// <param name="settings">Read again after every toggle, so the slashes follow the session.</param>
@@ -37,8 +39,10 @@ namespace JuiceZuneloCash.Runtime.UI
         /// <param name="openPolicy">Opens the policy above this popup, which stays underneath until it closes.</param>
         /// <param name="openTerms">As <paramref name="openPolicy"/>, for the terms.</param>
         /// <param name="restart">When provided, the bottom button becomes Restart and runs this after closing settings.</param>
-        public void Bind(Func<SessionSettings> settings, Action<int> toggleSetting, Action openPolicy, Action openTerms, Action restart = null)
+        /// <param name="clearSave">When provided, shows the Reset Progress row and runs this without closing settings underneath.</param>
+        public void Bind(Func<SessionSettings> settings, Action<int> toggleSetting, Action openPolicy, Action openTerms, Action restart = null, Action clearSave = null)
         {
+            EnsureCollected();
             Apply(settings());
             for (int i = 0; i < _toggles.Length; i++)
             {
@@ -55,10 +59,16 @@ namespace JuiceZuneloCash.Runtime.UI
                 _okLabel.text = restart != null ? "Restart" : "OK";
             }
 
+            if (_clearSave != null)
+            {
+                _clearSave.gameObject.SetActive(clearSave != null);
+            }
+
             BindClose(_close, null);
             Bind(_policy, openPolicy);
             Bind(_terms, openTerms);
             BindClose(_ok, restart);
+            Bind(_clearSave, clearSave);
         }
 
         private void Apply(SessionSettings settings)

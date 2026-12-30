@@ -266,13 +266,48 @@ namespace JuiceZuneloCash.Core.Session
         /// </summary>
         public ClaimResult ClaimPendingReward(bool watchAd)
         {
-            PendingReward reward = PeekPendingReward();
-            if (reward == null)
+            return ClaimPendingReward(PeekPendingReward(), watchAd);
+        }
+
+        /// <summary>
+        /// 领取指定实例的待领奖励（若已不在队列中则返回 null 不重复发放）。
+        /// 弹窗绑定实例领取，避免“关窗先弹下一个、后领钱”造成的队列与弹窗错位。
+        /// </summary>
+        public ClaimResult ClaimPendingReward(PendingReward target, bool watchAd)
+        {
+            if (target == null || !_pending.Contains(target))
             {
                 return null;
             }
 
-            _pending.Dequeue();
+            if (!target.Materialized)
+            {
+                PeekPendingReward();
+            }
+
+            if (ReferenceEquals(PeekPendingReward(), target))
+            {
+                _pending.Dequeue();
+            }
+            else
+            {
+                var remaining = new Queue<PendingReward>();
+                foreach (PendingReward item in _pending)
+                {
+                    if (!ReferenceEquals(item, target))
+                    {
+                        remaining.Enqueue(item);
+                    }
+                }
+
+                _pending.Clear();
+                foreach (PendingReward item in remaining)
+                {
+                    _pending.Enqueue(item);
+                }
+            }
+
+            PendingReward reward = target;
 
             double amount = Rewards.Round(watchAd ? reward.AdAmount : reward.NoAdAmount);
             Wallet.Credit(amount);

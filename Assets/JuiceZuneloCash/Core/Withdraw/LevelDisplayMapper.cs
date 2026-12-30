@@ -14,7 +14,7 @@ namespace JuiceZuneloCash.Core.Withdraw
         /// <summary>真实实际等级 A（按合成次数升级的等级）。</summary>
         public int ActualPlayerLevel;
 
-        /// <summary>换算后显示的大等级（LevelBadge / LevelText 上的数字）。</summary>
+        /// <summary>换算后显示的大等级（8.1 的 LevelBadge 上的数字；LevelBar/LevelText 显示真实实际等级）。</summary>
         public int Level;
 
         /// <summary>当前显示大等级的整体进度 0..1（含小进度与小等级内部进度）。</summary>

@@ -42,7 +42,7 @@ namespace JuiceZuneloCash.Runtime.UI
 
         /// <param name="adAmount">Headline amount ("$+20"), earned by watching the video.</param>
         /// <param name="linkLabel">The smaller offer ("Only Claim +$0.99") for taking it without the video.</param>
-        public void Bind(string adAmount, string linkLabel, Action claimAd, Action claimNoAd)
+        public void Bind(string adAmount, string linkLabel, Action claimAd, Action claimNoAd, bool actionBeforeClose = false)
         {
             if (_onlyClaim != null) _onlyClaim.gameObject.SetActive(true);
             if (_money != null)
@@ -65,8 +65,16 @@ namespace JuiceZuneloCash.Runtime.UI
                 _underline.anchoredPosition = new Vector2((width - lineWidth) * 0.5f, _underline.anchoredPosition.y);
             }
 
-            BindClose(_claimAd, claimAd);
-            BindClose(_claimNoAd, claimNoAd);
+            if (actionBeforeClose)
+            {
+                BindActionThenClose(_claimAd, claimAd);
+                BindActionThenClose(_claimNoAd, claimNoAd);
+            }
+            else
+            {
+                BindClose(_claimAd, claimAd);
+                BindClose(_claimNoAd, claimNoAd);
+            }
         }
 
         /// <summary>道具补充模式：复用升级结算界面展示道具图标与激励按钮，隐藏 Only Claim 现金链接，点背景可关闭。</summary>

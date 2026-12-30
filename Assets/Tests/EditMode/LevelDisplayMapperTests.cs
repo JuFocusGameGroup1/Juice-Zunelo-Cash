@@ -52,6 +52,21 @@ namespace JuiceZuneloCash.Tests
         }
 
         [Test]
+        public void HudSnapshotUsesActualLevelForLevelBarAndMappedLevelForBadge()
+        {
+            var session = TestSessions.Create();
+            session.OnMerge(5);
+            TestSessions.MergeUpTo(session, 90); // 实际 6 级 (75~100)，进度 15/25 = 0.6
+
+            JuiceZuneloCash.Presentation.HudViewState state = JuiceZuneloCash.Presentation.HudSnapshotMapper.Map(session);
+            Assert.AreEqual("Level 6", state.LevelText, "LevelBar 遵从第3条显示实际等级");
+            Assert.AreEqual(0.6f, state.LevelBarFill, 1e-6f, "LevelBar 进度条走实际等级到下一级的进度");
+            Assert.AreEqual("5", state.BadgeLevelText, "LevelBadge 遵从 8.1 显示表1换算后的大等级");
+            Assert.AreEqual("8", state.BadgeTargetText);
+            Assert.AreEqual("1/2", state.LittleText, "LittleText 显示当前大等级内的小进度 n/m (实际6级→小进度1/2)");
+        }
+
+        [Test]
         public void TableOneMapsActualLevelToBigLevelAndSubProgress()
         {
             LevelDisplayInfo d1 = DisplayFirst(1, out _);

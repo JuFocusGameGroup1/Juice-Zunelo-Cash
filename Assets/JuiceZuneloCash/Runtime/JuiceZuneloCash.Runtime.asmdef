@@ -3,6 +3,7 @@
     "rootNamespace": "JuiceZuneloCash.Runtime",
     "references": [
         "JuiceZuneloCash.Core",
+        "JuiceZuneloCash.Presentation",
         "UnityEngine.UI"
     ],
     "includePlatforms": [],

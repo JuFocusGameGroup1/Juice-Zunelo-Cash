@@ -449,14 +449,15 @@ namespace JuiceZuneloCash.EditorTools
             RectTransform toggles = UiBuilder.Group("Toggles", frame);
             for (int i = 0; i < GameArt.SettingIcons.Length; i++)
             {
-                Button toggle = UiBuilder.ButtonBg("Toggle" + i, toggles, art.Get(GameArt.SettingIcons[i]), 68.5f + i * 121f, 144.8f, 100.6f, 103.4f);
+                Button toggle = UiBuilder.ButtonBg("Toggle" + i, toggles, art.Get(GameArt.SettingIcons[i]), 68.5f + i * 121f, 126f, 100.6f, 103.4f);
                 UiBuilder.Pic("Off", toggle.transform, art.Get(GameArt.OffSlash), 23.5f, 24.5f).gameObject.SetActive(false);
             }
 
-            UiBuilder.Pic("Separator", frame, art.Get("separator_line"), 55.5f, 266f);
-            LinkRow(frame, art, "Policy", "ic_policy", "Privacy Policy", 280.5f);
-            LinkRow(frame, art, "Terms", "ic_term", "Terms of Use", 365f);
-            Button ok = UiBuilder.ButtonBg("OK", frame, art.Get(GameArt.ButtonGreen), 86.5f, 465f, 302f, 80f);
+            UiBuilder.Pic("Separator", frame, art.Get("separator_line"), 55.5f, 237f);
+            LinkRow(frame, art, "Policy", "ic_policy", "Privacy Policy", 245f);
+            LinkRow(frame, art, "Terms", "ic_term", "Terms of Use", 326f);
+            LinkRow(frame, art, "ClearSave", "ic_setting", "Reset Progress", 407f);
+            Button ok = UiBuilder.ButtonBg("OK", frame, art.Get(GameArt.ButtonGreen), 86.5f, 498f, 302f, 80f);
             UiBuilder.BtnLabel(ok, "Restart", Cap(16f), 0f, 0f, 302f, 80f);
             popup.View.CollectReferences();
             return popup.Root.gameObject;

@@ -59,6 +59,27 @@ namespace JuiceZuneloCash.Runtime.UI
             Hook(button, action, false);
         }
 
+        /// <summary>Runs <paramref name="action"/> first (e.g. dequeueing and granting a reward), then closes the popup.</summary>
+        protected void BindActionThenClose(Button button, Action action)
+        {
+            if (button == null)
+            {
+                return;
+            }
+
+            button.onClick.RemoveAllListeners();
+            button.onClick.AddListener(() =>
+            {
+                if (!AcceptsInput)
+                {
+                    return;
+                }
+
+                action?.Invoke();
+                Close();
+            });
+        }
+
         private void Hook(Button button, Action action, bool close)
         {
             if (button == null)

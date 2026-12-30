@@ -95,6 +95,17 @@ namespace JuiceZuneloCash.Runtime.Bootstrap
             StartSession(ignoreSave);
         }
 
+        /// <summary>清除本地存档并直接开启全新存档（不先把当前旧会话 Save 回去），并立即落盘初始存档。</summary>
+        public void ClearSaveAndRestart()
+        {
+            _repository.Delete();
+            Session = GameSession.Start(_config, new SystemRandom(), _clock, _repository, _analytics, ignoreSave: true);
+            _board.Initialize(Session, _camera, _art);
+            _ui.Initialize(this);
+            Session.Save();
+            _autosaveTimer = 0f;
+        }
+
         private void StartSession(bool ignoreSave)
         {
             if (Session != null)

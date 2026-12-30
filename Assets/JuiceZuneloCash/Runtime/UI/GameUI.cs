@@ -6,6 +6,7 @@ using JuiceZuneloCash.Core.Services;
 using JuiceZuneloCash.Core.Withdraw;
 using JuiceZuneloCash.Runtime.Art;
 using JuiceZuneloCash.Runtime.Board;
+using JuiceZuneloCash.Presentation;
 using JuiceZuneloCash.Runtime.Bootstrap;
 using JuiceZuneloCash.Runtime.Services;
 using UnityEngine;
@@ -44,6 +45,11 @@ namespace JuiceZuneloCash.Runtime.UI
         private float _liveRefreshTimer;
         private CashFlyEffect _cashFly;
         private Vector2 _rewardClaimOriginLocal;
+        private HudStatePresenter _hudPresenter;
+        private IBoardControl _boardControl;
+        private IAdService _fallbackAds;
+        private bool _rewardPopupDismissed;
+        private bool _showingRewardPopup;
 
         public GameBoot Boot => _boot;
 
@@ -84,6 +90,7 @@ namespace JuiceZuneloCash.Runtime.UI
                 _popups.CloseAll();
                 _popups.ClearQueue();
             }
+            _rewardPopupDismissed = false;
 
             if (_transition != null)
             {
@@ -109,6 +116,9 @@ namespace JuiceZuneloCash.Runtime.UI
             _gameScreen.ShowTargetingHint(null);
             _gameScreen.SetTargetingOverlay(false);
             _gameScreen.RefreshAll(_session, _board);
+            _boardControl = _board != null ? new BoardControlAdapter(_board) : null;
+            _hudPresenter?.Dispose();
+            _hudPresenter = new HudStatePresenter(_session, _gameScreen);
             EnqueueStartupPopups();
             UpdateModalState();
         }
@@ -130,6 +140,8 @@ namespace JuiceZuneloCash.Runtime.UI
 
         private void Detach()
         {
+            _hudPresenter?.Dispose();
+            _hudPresenter = null;
             if (_session != null)
             {
                 _session.PendingRewardAdded -= OnPendingRewardAdded;
@@ -208,12 +220,11 @@ namespace JuiceZuneloCash.Runtime.UI
             _gameScreen.UpdateHighlight(_board);
             _gameScreen.UpdateToast();
 
+            _hudPresenter?.Tick(Time.unscaledDeltaTime);
             _liveRefreshTimer += Time.unscaledDeltaTime;
             if (_liveRefreshTimer >= 1f)
             {
                 _liveRefreshTimer = 0f;
-                _gameScreen.RefreshWithdraw(_session);
-                _gameScreen.RefreshCash(_session);
                 _withdraw.RefreshLive(_session);
             }
         }
@@ -243,6 +254,7 @@ namespace JuiceZuneloCash.Runtime.UI
 
             UpdateModalState();
             if (!IsModalOpen) _gameScreen.ShowProgressBubbleAgain();
+            TryShowRewardPopup();
         }
 
         private void UpdateModalState()
@@ -265,8 +277,9 @@ namespace JuiceZuneloCash.Runtime.UI
 
         private void OnPendingRewardAdded(PendingReward reward)
         {
-            // The queue order in GameSession already puts 幸运加成 before the 升级结算 it coincides with.
-            EnqueuePopup(ShowRewardPopup);
+            // 不再往 PopupManager._queue 逐个塞弹窗动作，统一以 GameSession._pending 队首为准一次只弹一个。
+            _rewardPopupDismissed = false;
+            TryShowRewardPopup();
         }
 
         private void OnBoardFailed()
@@ -291,11 +304,18 @@ namespace JuiceZuneloCash.Runtime.UI
 
         private void OnSessionChanged()
         {
-            _gameScreen.RefreshCash(_session);
-            _gameScreen.RefreshLevel(_session);
-            _gameScreen.RefreshWithdraw(_session);
-            _gameScreen.RefreshChain(_session);
-            if (_withdraw.IsOpen)
+            if (_hudPresenter != null)
+            {
+                _hudPresenter.RefreshNow();
+            }
+            else if (_gameScreen != null)
+            {
+                _gameScreen.RefreshCash(_session);
+                _gameScreen.RefreshLevel(_session);
+                _gameScreen.RefreshWithdraw(_session);
+                _gameScreen.RefreshChain(_session);
+            }
+            if (_withdraw != null && _withdraw.IsOpen)
             {
                 _withdraw.Refresh(_session);
             }
@@ -312,14 +332,23 @@ namespace JuiceZuneloCash.Runtime.UI
 
         private void OnInventoryChanged(ItemType item)
         {
-            _gameScreen.RefreshItems(_session, _board);
+            if (_hudPresenter != null) _hudPresenter.RefreshNow();
+            else if (_gameScreen != null) _gameScreen.RefreshItems(_session, _board);
         }
 
         private void OnBoardMerged(MergeReport report)
         {
-            _gameScreen.RefreshCash(_session);
-            _gameScreen.RefreshLevel(_session);
-            _gameScreen.RefreshChain(_session);
+            if (_hudPresenter != null)
+            {
+                _hudPresenter.RefreshNow();
+            }
+            else if (_gameScreen != null)
+            {
+                _gameScreen.RefreshCash(_session);
+                _gameScreen.RefreshLevel(_session);
+                _gameScreen.RefreshChain(_session);
+            }
+
             if (report != null && report.CashReward > 0d)
             {
                 PlayCashFly(report.CashReward, WorldToDesignLocal(_board.LastMergeUnityPosition));
@@ -328,7 +357,8 @@ namespace JuiceZuneloCash.Runtime.UI
 
         private void OnDispenserChanged()
         {
-            _gameScreen.RefreshNext(_session);
+            if (_hudPresenter != null) _hudPresenter.RefreshNow();
+            else if (_gameScreen != null) _gameScreen.RefreshNext(_session);
         }
 
         private void OnWithdrawChanged()
@@ -428,6 +458,7 @@ namespace JuiceZuneloCash.Runtime.UI
             {
                 _popups.ShowNext();
             }
+            TryShowRewardPopup();
         }
 
         /// <summary>Debug shortcut: asks for confirmation, then drops the save and starts a new game.</summary>
@@ -453,41 +484,9 @@ namespace JuiceZuneloCash.Runtime.UI
                 return;
             }
 
-            if (type == ItemType.Bomb)
-            {
-                if (_board.IsBombArmed)
-                {
-                    _board.DisarmBomb();
-                    Toast("Bomb cancelled.");
-                    return;
-                }
-
-                if (!_session.Inventory.HasAny(ItemType.Bomb))
-                {
-                    GrantItemByAd(ItemType.Bomb);
-                    return;
-                }
-
-                _board.ArmBomb();
-                return;
-            }
-
-            if (!_session.Inventory.HasAny(type))
-            {
-                GrantItemByAd(type);
-                return;
-            }
-
-            if (_board.TargetingItem == type)
-            {
-                _board.CancelTargeting();
-                return;
-            }
-
-            _board.BeginTargeting(type);
+            ItemUseController.HandleClick(_session, BoardControl, ResolveAds(), type);
         }
 
-        /// <summary>The "+" badge of an empty item slot: offers a refill through a rewarded video.</summary>
         public void OnAddItemClicked(ItemType type)
         {
             if (IsModalOpen)
@@ -495,19 +494,20 @@ namespace JuiceZuneloCash.Runtime.UI
                 return;
             }
 
-            GrantItemByAd(type);
+            ItemUseController.HandleAddClick(_session, ResolveAds(), type);
         }
 
-        /// <summary>道具数量为 0 时点击直接播放激励视频，看完发放道具（不弹中间确认窗、不加 toast 提醒）。</summary>
-        private void GrantItemByAd(ItemType item)
+        private IBoardControl BoardControl => _boardControl ??= _board != null ? new BoardControlAdapter(_board) : null;
+
+        private IAdService ResolveAds()
         {
-            WatchRewarded(completed =>
+            if (_boot != null && _boot.Ads != null)
             {
-                if (completed)
-                {
-                    _session.GrantItem(item);
-                }
-            });
+                return _boot.Ads;
+            }
+
+            _fallbackAds ??= new MockAdService();
+            return _fallbackAds;
         }
 
         /// <summary>The player taps a cup: "This one?" + Yes appear at the cup (教程2).</summary>
@@ -672,40 +672,75 @@ namespace JuiceZuneloCash.Runtime.UI
             }
         }
 
+        private void TryShowRewardPopup()
+        {
+            if (_showingRewardPopup || _rewardPopupDismissed || IsModalOpen || _session == null || _session.PendingRewardCount <= 0)
+            {
+                return;
+            }
+
+            _showingRewardPopup = true;
+            try
+            {
+                ShowRewardPopup();
+            }
+            finally
+            {
+                _showingRewardPopup = false;
+            }
+        }
+
         private void ShowRewardPopup()
         {
+            if (_popups == null || _session == null)
+            {
+                return;
+            }
+
             PendingReward pending = _session.PeekPendingReward();
             if (pending == null)
             {
                 return;
             }
 
+            bool clickedClaim = false;
+            RewardPopup popup = _popups.Replace(pending.Kind == PendingRewardKind.LuckyBonus ? _popups.LuckyBonusPrefab : _popups.LevelUpPrefab);
+            if (popup == null)
+            {
+                return;
+            }
+
+            popup.Closed += () =>
+            {
+                if (!clickedClaim)
+                {
+                    _rewardPopupDismissed = true;
+                }
+            };
+
             void ClaimAd(bool completed)
             {
                 if (completed)
                 {
-                    _session.ClaimPendingReward(true);
-                }
-                else
-                {
-                    Toast("Video not completed, reward still waiting.");
-                    EnqueuePopup(ShowRewardPopup);
+                    _session.ClaimPendingReward(pending, true);
                 }
             }
 
-            // 不显示进度条，金额为看激励获得的值
-            _popups.Replace(pending.Kind == PendingRewardKind.LuckyBonus ? _popups.LuckyBonusPrefab : _popups.LevelUpPrefab)
-                ?.Bind("$+" + WithdrawCopy.FormatAmount(pending.AdAmount), "Only Claim +" + WithdrawCopy.FormatCash(pending.NoAdAmount),
-                    () =>
-                    {
-                        CaptureRewardClaimOrigin();
-                        WatchRewarded(ClaimAd);
-                    },
-                    () =>
-                    {
-                        CaptureRewardClaimOrigin();
-                        _session.ClaimPendingReward(false);
-                    });
+            // actionBeforeClose=true：先把当前显示的 pending 出队领取，再 Close 弹窗并触发 OnPopupsChanged 接下一笔。
+            popup.Bind("$+" + WithdrawCopy.FormatAmount(pending.AdAmount), "Only Claim +" + WithdrawCopy.FormatCash(pending.NoAdAmount),
+                () =>
+                {
+                    clickedClaim = true;
+                    CaptureRewardClaimOrigin();
+                    WatchRewarded(ClaimAd);
+                },
+                () =>
+                {
+                    clickedClaim = true;
+                    CaptureRewardClaimOrigin();
+                    _session.ClaimPendingReward(pending, false);
+                },
+                true);
         }
 
         private void ShowFailPopup()
@@ -744,27 +779,11 @@ namespace JuiceZuneloCash.Runtime.UI
             // The popup stays while a toggle flips, and underneath the policy / terms until they close.
             _popups.Replace<SettingsPopup>()?.Bind(
                 () => _session.Settings,
-                index =>
-                {
-                    SessionSettings settings = _session.Settings.Clone();
-                    if (index == 0)
-                    {
-                        settings.Music = !settings.Music;
-                    }
-                    else if (index == 1)
-                    {
-                        settings.Sound = !settings.Sound;
-                    }
-                    else
-                    {
-                        settings.Vibration = !settings.Vibration;
-                    }
-
-                    _session.UpdateSettings(settings);
-                },
+                index => _session.UpdateSettings(SettingsCommands.Toggle(_session.Settings, index)),
                 () => ShowInfo("Privacy Policy", "Not part of this build yet.", "OK", null, true),
                 () => ShowInfo("User Terms", "Not part of this build yet.", "OK", null, true),
-                () => EnqueuePopup(() => ShowRestartConfirm(false)));
+                () => EnqueuePopup(() => ShowRestartConfirm(false)),
+                () => ShowInfo("Reset saved data?", "All progress, levels and cash balance will be deleted. This cannot be undone.", "Reset", () => _boot.ClearSaveAndRestart(), true));
         }
 
         private void PlayCashFly(double amount, Vector2 originLocal)

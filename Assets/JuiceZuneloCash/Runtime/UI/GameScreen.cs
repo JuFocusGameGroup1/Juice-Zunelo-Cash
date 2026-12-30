@@ -17,7 +17,7 @@ namespace JuiceZuneloCash.Runtime.UI
     /// bottom; the toast / targeting-hint bubble above the 发放区. The table itself is world-space
     /// (BoardController).
     /// </summary>
-    public sealed class GameScreen : UiView
+    public sealed partial class GameScreen : UiView
     {
         private const int ChainTiers = 16;
         private const int ChainColumns = 8;
@@ -39,6 +39,7 @@ namespace JuiceZuneloCash.Runtime.UI
         [SerializeField] private Text _levelText;
         [SerializeField] private Text[] _levelBadgeText;
         [SerializeField] private Text[] _levelTargetText;
+        [SerializeField] private Text _littleText;
         [SerializeField] private Text[] _bubbleLines;
 
         [Header("合成链 (16 级，按顺序)")]
@@ -167,6 +168,7 @@ namespace JuiceZuneloCash.Runtime.UI
             _levelText = FindAny<Text>("LevelBar/LevelText", "LevelText");
             _levelBadgeText = new[] { FindAny<Text>("LevelBoard/LevelBadge/Text0", "LevelBadge/Text0"), FindAny<Text>("LevelBoard/LevelBadge/Text1", "LevelBadge/Text1") };
             _levelTargetText = new[] { FindAny<Text>("LevelBoard/LevelTarget/Text0", "LevelTarget/Text0"), FindAny<Text>("LevelBoard/LevelTarget/Text1", "LevelTarget/Text1") };
+            _littleText = FindOptional<Text>("LevelBoard/LevelBadge/LittleText");
             Transform bubbleNode = transform.Find("Bubble");
             _bubbleRoot = bubbleNode != null ? bubbleNode.gameObject : null;
             _bubbleRt = bubbleNode as RectTransform;
@@ -348,11 +350,13 @@ namespace JuiceZuneloCash.Runtime.UI
 
         public void RefreshLevel(GameSession session)
         {
+            // LevelBar 遵从文档第3条: 实际玩家等级 + 到下一级的合成进度; LevelBadge/Target 遵从 8.1 提现等级映射.
             LevelDisplayInfo display = session.GetLevelDisplay();
-            if (_levelFill != null) _levelFill.fillAmount = (float)display.BigLevelProgress;
-            if (_levelText != null) _levelText.text = "Level " + display.Level;
+            if (_levelFill != null) _levelFill.fillAmount = (float)session.Levels.ProgressToNextLevel;
+            if (_levelText != null) _levelText.text = "Level " + session.Levels.Level;
             if (_levelBadgeText.Length > 1 && _levelBadgeText[1] != null) _levelBadgeText[1].text = display.Level.ToString();
             if (_levelTargetText.Length > 1 && _levelTargetText[1] != null) _levelTargetText[1].text = display.TargetLevel.ToString();
+            if (_littleText != null) _littleText.text = display.SubLevelIndex + "/" + display.SubLevelCount;
         }
 
         public void RefreshWithdraw(GameSession session)

@@ -169,5 +169,54 @@ namespace JuiceZuneloCash.Tests
         {
             target.GetType().GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic).SetValue(target, value);
         }
+
+        [Test]
+        public void ClearSaveStartsFreshSessionWithoutOldDataWritingBack()
+        {
+            var config = TestSessions.DefaultConfig();
+            GameSession session = TestSessions.Create(out var random, out var clock, out var repository, out var analytics);
+            session.Wallet.Credit(800);
+            for (int i = 0; i < 30; i++) session.OnMerge(3);
+            session.Save();
+            Assert.IsNotNull(repository.Data, "old save exists before clearing");
+
+            // Same sequence as GameBoot.ClearSaveAndRestart: delete repo, start fresh session, save clean initial state.
+            repository.Delete();
+            GameSession fresh = GameSession.Start(config, random, clock, repository, analytics, ignoreSave: true);
+            fresh.Save();
+
+            Assert.AreEqual(0d, fresh.Wallet.Balance, 0.0001f, "fresh balance is zero after clear save");
+            Assert.AreEqual(1, fresh.Levels.Level, "fresh level is 1 after clear save");
+            foreach (ItemType type in ItemTypes.All)
+            {
+                Assert.AreEqual(config.Items.InitialCount, fresh.Inventory.GetCount(type), "initial items refilled after clear save");
+            }
+
+            GameSession reloaded = GameSession.Start(config, random, clock, repository, analytics, ignoreSave: false);
+            Assert.AreEqual(0d, reloaded.Wallet.Balance, 0.0001f, "reloaded save stays clean, no old session overwrote it");
+            Assert.AreEqual(1, reloaded.Levels.Level);
+        }
+
+        [Test]
+        public void SettingsPopupHasResetProgressRowControlledByCallback()
+        {
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/JuiceZuneloCash/ABResources/UI/PopUp/SettingsPopup.prefab");
+            Assert.IsNotNull(prefab);
+            var go = Object.Instantiate(prefab);
+            _cleanup.Add(go);
+            var settings = go.GetComponent<JuiceZuneloCash.Runtime.UI.SettingsPopup>();
+            Assert.IsNotNull(settings);
+
+            Transform row = settings.transform.Find("Frame/ClearSave");
+            Assert.IsNotNull(row, "ClearSave row exists in SettingsPopup prefab");
+            Assert.AreEqual("Reset Progress", row.Find("Label").GetComponent<UnityEngine.UI.Text>().text);
+
+            SessionSettings cfg = new SessionSettings();
+            settings.Bind(() => cfg, _ => { }, () => { }, () => { }, () => { });
+            Assert.IsFalse(row.gameObject.activeSelf, "row hidden when clearSave callback is null");
+
+            settings.Bind(() => cfg, _ => { }, () => { }, () => { }, () => { }, () => { });
+            Assert.IsTrue(row.gameObject.activeSelf, "row visible when clearSave callback is provided");
+        }
     }
 }

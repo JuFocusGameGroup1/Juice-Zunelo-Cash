@@ -3,6 +3,7 @@
     "rootNamespace": "JuiceZuneloCash.Tests",
     "references": [
         "JuiceZuneloCash.Core",
+        "JuiceZuneloCash.Presentation",
         "JuiceZuneloCash.Runtime",
         "UnityEngine.UI",
         "UnityEngine.TestRunner",
