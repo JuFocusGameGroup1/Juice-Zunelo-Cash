@@ -93,7 +93,8 @@ namespace JuiceZuneloCash.Core.GlassSim
                 return FootprintMath.CapsuleClearance(ca, segA, cb, segB, ra + rb, out normal);
             }
 
-            PairFootprint fp = PairShape.Compute(in a, in b);
+            GetPairScales(a.Tier, b.Tier, out float ws, out float hs);
+            PairFootprint fp = PairShape.Compute(in a, in b, ws, hs);
             GlassVec2 fa = a.FootCenter;
             GlassVec2 fb = b.FootCenter;
             float dx = (fb.X - fa.X) - fp.Shift.X;
@@ -111,7 +112,9 @@ namespace JuiceZuneloCash.Core.GlassSim
             if (CollisionMode != GlassCollisionMode.Capsule)
             {
                 float scale = b.IsBomb ? GlassTuning.Fusion.BombFootprintScale : 1f;
-                return scale * b.Growth * b.Size * TierMaxReach[b.Tier - 1];
+                // Conservative broadphase upper bound: pair width scale is mean of two tier scales, which never exceeds
+                // the sum of each body's own tier-scaled bound (each factor is >= 1 and >= that body's tier multiplier).
+                return scale * b.Growth * b.Size * TierMaxReach[b.Tier - 1] * MathF.Max(1f, PairWidthScale * GetTierScale(b.Tier, true));
             }
             float r = MathF.Max(0f, b.CapsuleRadius * b.Growth);
             return MathF.Abs(b.CapsuleHalfSegX * b.Growth) + r;

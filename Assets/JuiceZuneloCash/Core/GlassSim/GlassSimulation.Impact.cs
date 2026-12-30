@@ -11,6 +11,36 @@ namespace JuiceZuneloCash.Core.GlassSim
         public float WallGrip { get; set; } = GlassTuning.Table.WallGrip;
         public float FlightDecayBase { get; set; } = GlassTuning.Shooter.FlightDecayBase;
         public float SlideDecayBase { get; set; } = GlassTuning.Slide.DecayBase;
+        public float RestSpeed { get; set; } = GlassTuning.Slide.RestSpeed;
+        public float PairWidthScale { get; set; } = 1f;
+        public float PairHeightScale { get; set; } = 1f;
+
+        public float[] PairTierWidthScale = new float[16] { 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f };
+        public float[] PairTierHeightScale = new float[16] { 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f };
+
+        public void GetPairScales(int tierA, int tierB, out float ws, out float hs)
+        {
+            float gw = PairWidthScale > 0f ? PairWidthScale : 1f;
+            float gh = PairHeightScale > 0f ? PairHeightScale : 1f;
+            float wa = GetTierScaleOrOne(PairTierWidthScale, tierA);
+            float wb = GetTierScaleOrOne(PairTierWidthScale, tierB);
+            float ha = GetTierScaleOrOne(PairTierHeightScale, tierA);
+            float hb = GetTierScaleOrOne(PairTierHeightScale, tierB);
+            ws = gw * 0.5f * (wa + wb);
+            hs = gh * 0.5f * (ha + hb);
+        }
+
+        public float GetTierScale(int tier, bool width)
+        {
+            return GetTierScaleOrOne(width ? PairTierWidthScale : PairTierHeightScale, tier);
+        }
+
+        private static float GetTierScaleOrOne(float[] arr, int tier)
+        {
+            if (arr == null || tier < 1 || tier > arr.Length) return 1f;
+            float v = arr[tier - 1];
+            return v > 0f ? v : 1f;
+        }
 
         private float CapLandingApproach(float nx, float ny, float vn, int slotA, int slotB, out bool changed)
         {

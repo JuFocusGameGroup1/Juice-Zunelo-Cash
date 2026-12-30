@@ -184,6 +184,42 @@ MonoBehaviour:
     ShooterY: 826
     CupScale: 1
     AimLineWidth: 0.04
+    UseCapsuleCollision: 0
+    EllipseWidthScale: 1
+    EllipseHeightScale: 1
+    TierEllipseScales:
+    - width: 1
+      height: 0.6
+    - width: 1
+      height: 0.6
+    - width: 1
+      height: 0.6
+    - width: 1
+      height: 0.6
+    - width: 1
+      height: 0.6
+    - width: 1
+      height: 0.6
+    - width: 1
+      height: 0.6
+    - width: 1
+      height: 0.6
+    - width: 1
+      height: 0.6
+    - width: 1
+      height: 0.6
+    - width: 1
+      height: 0.6
+    - width: 1
+      height: 0.6
+    - width: 1
+      height: 0.6
+    - width: 1
+      height: 0.6
+    - width: 1
+      height: 0.6
+    - width: 1
+      height: 0.6
     CapsuleColliderScale: 1
     CapsuleFuseGap: 0.03
     MergeVfxScale: 1.4
@@ -193,6 +229,10 @@ MonoBehaviour:
     RicochetKeepHeadOn: 0.6
     RicochetKeepGlancing: 0.9
     MaxSideRailRicochets: 4
+    WallGrip: 0.17
+    FlightDecayBase: 0.9
+    SlideDecayBase: 0.008
+    RestSpeed: 1
     RestrictLaunchArea: 1
     LaunchAreaHorizontalPadding: 0.1
     LaunchAreaVerticalPadding: 0.1

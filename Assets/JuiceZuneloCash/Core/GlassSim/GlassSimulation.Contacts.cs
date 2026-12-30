@@ -8,14 +8,15 @@ namespace JuiceZuneloCash.Core.GlassSim
 
         private static void InitTierReachBounds()
         {
+            GlassVec2[] contacts = GlassTierCatalog.ActivePairContact;
             for (int t = 1; t <= 17; t++)
             {
                 // C[t] = max_j max(|M[t,j].X|, |M[j,t].Y|) bounds this tier's scale coefficient in both w1 and w2.
                 float m = 0f;
                 for (int j = 0; j < 17; j++)
                 {
-                    GlassVec2 rowCell = GlassTierCatalog.PairContact[(t - 1) * 17 + j];
-                    GlassVec2 colCell = GlassTierCatalog.PairContact[j * 17 + (t - 1)];
+                    GlassVec2 rowCell = contacts[(t - 1) * 17 + j];
+                    GlassVec2 colCell = contacts[j * 17 + (t - 1)];
                     m = MathF.Max(m, MathF.Max(MathF.Abs(rowCell.X), MathF.Abs(colCell.Y)));
                 }
                 TierMaxReach[t - 1] = m;
@@ -42,7 +43,8 @@ namespace JuiceZuneloCash.Core.GlassSim
             float scaleB = _bodies[slotB].IsBomb ? GlassTuning.Fusion.BombFootprintScale : 1f;
             float depthSum = scaleA * _bodies[slotA].PackDepth + scaleB * _bodies[slotB].PackDepth;
             float radiusBase = depthSum > 0.02f ? depthSum : 0.02f;
-            float yBound = radiusBase + margin * 4f + 0.1f;
+            float maxTierH = MathF.Max(GetTierScale(_bodies[slotA].Tier, false), GetTierScale(_bodies[slotB].Tier, false));
+            float yBound = (radiusBase + margin * 4f + 0.1f) * MathF.Max(1f, PairHeightScale * maxTierH);
             if (MathF.Abs(fa.Y - fb.Y) > yBound) return true;
             return false;
         }
@@ -151,7 +153,8 @@ namespace JuiceZuneloCash.Core.GlassSim
             }
             else
             {
-                fp = PairShape.Compute(in _bodies[slotA], in _bodies[slotB]);
+                GetPairScales(a.Tier, b.Tier, out float ws, out float hs);
+                fp = PairShape.Compute(in _bodies[slotA], in _bodies[slotB], ws, hs);
                 GlassVec2 fa = a.FootCenter;
                 GlassVec2 fb = b.FootCenter;
                 float dx = (fb.X - fa.X) - fp.Shift.X;

@@ -4,6 +4,23 @@ using UnityEngine;
 
 namespace JuiceZuneloCash.Runtime.Board
 {
+    [System.Serializable]
+    public sealed class TierEllipseScale
+    {
+        [UnityEngine.Range(0.2f, 2f)]
+        public float width = 1f;
+        [UnityEngine.Range(0.2f, 2f)]
+        public float height = 1f;
+
+        public TierEllipseScale() { }
+
+        public TierEllipseScale(float w, float h)
+        {
+            width = w;
+            height = h;
+        }
+    }
+
     /// <summary>
     /// Layout and physics tuning of the table. Positions are given in design pixels of the
     /// 540×1080 artboard (bg_game), measured from the top-left, so they can be read straight off
@@ -77,6 +94,17 @@ namespace JuiceZuneloCash.Runtime.Board
         [Tooltip("关闭=Juice 原版椭圆足印碰撞 PairFootprint（默认，最接近原版摩擦/碰撞方向）；开启=与 Cup.prefab 一致的胶囊碰撞（Capsule）。")]
         public bool UseCapsuleCollision = false;
 
+        [Header("Ellipse Scale (椭圆碰撞范围缩放：全局乘数)")]
+        [Range(0.2f, 2f)]
+        [Tooltip("全局横向乘数（叠乘在下方各档位单独倍率之上），1.0=不额外缩放；各档单独调请用 Inspector 下方的“按档位椭圆倍率”面板或 Game 视图右上角调试面板滑条。")]
+        public float EllipseWidthScale = 1f;
+        [Range(0.2f, 2f)]
+        [Tooltip("全局纵向乘数（叠乘在下方各档位单独倍率之上），1.0=不额外缩放；各档单独调请用 Inspector 下方的“按档位椭圆倍率”面板或 Game 视图右上角调试面板滑条。")]
+        public float EllipseHeightScale = 1f;
+
+        [HideInInspector]
+        public TierEllipseScale[] TierEllipseScales = CreateDefaultTierScales();
+
         [Header("Capsule Physics (与 Cup.prefab 胶囊一致的物理碰撞)")]
         [Min(0.05f)]
         [Tooltip("胶囊碰撞缩放：1.0 = 与 Cup.prefab 胶囊完全一致（按档位贴图比例 FitCapsuleToSprite 后的尺寸），>1 放大、<1 缩小；同时缩放中心偏移与半径/半长。仅在开启 UseCapsuleCollision（胶囊碰撞模式）时生效。")]
@@ -123,8 +151,11 @@ namespace JuiceZuneloCash.Runtime.Board
         [Tooltip("飞行期每秒衰减基数（pow(base, dt)），Juice 原值 0.9，调小如 0.8 可减少飞行/贴墙滑行距离。")]
         public float FlightDecayBase = 0.9f;
         [Min(0f)]
-        [Tooltip("普通滑行每秒衰减基数（pow(base, dt)），Juice 原值 0.1398，调小停得更快。")]
-        public float SlideDecayBase = 0.1398f;
+        [Tooltip("普通滑行每秒衰减基数（pow(base, dt)）。Juice 线上配置也是 0.1398，但实测线上撞击后滑行仅约 0.3~0.5 杯身（残余初速更小），故按实测滑行距离标定为 0.008（约 0.5~0.9 杯身）；调回 0.1398 为 Juice 配置值。")]
+        public float SlideDecayBase = 0.008f;
+        [Min(0f)]
+        [Tooltip("滑行停止速度阈值（物理单位/秒），低于此速度直接归零停住。Juice 配置值 0.0098 会拖长低速蠕滑；当前默认 1.0 使撞后在 0.3~0.4 秒停稳。")]
+        public float RestSpeed = 1.0f;
 
         [Header("Launch Input (发射触发区域)")]
         [Tooltip("开启后只有按下位置在桌面有效区域内才开始瞄准和发射，避免全屏误触。区域边界取 TrayLeft~TrayRight 与 TrayTop~BottomWallY。")]
@@ -197,6 +228,13 @@ namespace JuiceZuneloCash.Runtime.Board
         [Tooltip("爆炸外圈（2 倍半径内）对未清除杯子的径向推离速度冲量基准。")]
         public float BombBlastForce = 4.5f;
         public float ReviveRemovalStagger = 0.06f;
+
+        private static TierEllipseScale[] CreateDefaultTierScales()
+        {
+            var result = new TierEllipseScale[16];
+            for (int i = 0; i < result.Length; i++) result[i] = new TierEllipseScale(1f, 1f);
+            return result;
+        }
 
         public static float ToWorldX(float designX)
         {

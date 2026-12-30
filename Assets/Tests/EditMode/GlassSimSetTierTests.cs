@@ -33,7 +33,8 @@ namespace JuiceZuneloCash.Tests
             Assert.Greater(sim.StateVersion, versionBefore);
 
             Assert.IsTrue(sim.SetTier(h, 10));
-            Assert.AreEqual(0.85f, sim.GetBodyAt(0).BaseFootDepth, 1e-4f);
+            GlassBody expected10 = GlassBody.Create(0, 10, default(GlassVec2), default(GlassVec2), 1f);
+            Assert.AreEqual(expected10.BaseFootDepth, sim.GetBodyAt(0).BaseFootDepth, 1e-4f);
 
             Assert.IsTrue(sim.SetTier(h, 17));
             Assert.IsTrue(sim.GetBodyAt(0).IsBomb);

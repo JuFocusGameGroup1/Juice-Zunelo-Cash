@@ -5,7 +5,7 @@ namespace JuiceZuneloCash.Core.GlassSim
     public static class PairShape
     {
         // Reach weighting verified against ARM64 PairShape (VA 0x6fb83a0, instructions 0x6fb861c..0x6fb8694).
-        public static PairFootprint Compute(in GlassBody a, in GlassBody b)
+        public static PairFootprint Compute(in GlassBody a, in GlassBody b, float widthScale = 1f, float heightScale = 1f)
         {
             float scaleA = a.IsBomb ? GlassTuning.Fusion.BombFootprintScale : 1f;
             float scaleB = b.IsBomb ? GlassTuning.Fusion.BombFootprintScale : 1f;
@@ -13,8 +13,9 @@ namespace JuiceZuneloCash.Core.GlassSim
             baseDepth = MathF.Max(0.02f, baseDepth);
 
             int tiers = GlassTierCatalog.PairContactTiers;
-            GlassVec2 reachAB = GlassTierCatalog.PairContact[(a.Tier - 1) * tiers + (b.Tier - 1)];
-            GlassVec2 reachBA = GlassTierCatalog.PairContact[(b.Tier - 1) * tiers + (a.Tier - 1)];
+            GlassVec2[] contacts = GlassTierCatalog.ActivePairContact;
+            GlassVec2 reachAB = contacts[(a.Tier - 1) * tiers + (b.Tier - 1)];
+            GlassVec2 reachBA = contacts[(b.Tier - 1) * tiers + (a.Tier - 1)];
 
             float mid;
             float shift;
@@ -45,10 +46,15 @@ namespace JuiceZuneloCash.Core.GlassSim
             float pairGap = GlassTuning.Fusion.PairGap * 0.5f * (a.Growth + b.Growth);
             radius = MathF.Max(0.02f, radius + pairGap);
 
+            float aScaled = (halfLength + radius) * MathF.Max(0.05f, widthScale);
+            float bScaled = radius * MathF.Max(0.05f, heightScale);
+            float scaledRadius = MathF.Max(0.02f, bScaled);
+            float scaledHalfLength = MathF.Max(0f, aScaled - scaledRadius);
+
             return new PairFootprint
             {
-                HalfLength = halfLength,
-                Radius = radius,
+                HalfLength = scaledHalfLength,
+                Radius = scaledRadius,
                 Shift = new GlassVec2(shift, 0f),
                 PolarAB = -1,
                 PolarBA = -1,

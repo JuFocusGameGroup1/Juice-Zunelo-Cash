@@ -1,6 +1,7 @@
 using System;
 using JuiceZuneloCash.Core.Items;
 using JuiceZuneloCash.Core.Withdraw;
+using JuiceZuneloCash.Runtime.Board;
 using JuiceZuneloCash.Runtime.Services;
 using UnityEngine;
 using UnityEngine.UI;
@@ -15,8 +16,12 @@ namespace JuiceZuneloCash.Runtime.UI
     public sealed class DebugPanel : UiView
     {
         private const float MergeOneButtonY = 50f;
+        private const float PhysicsShapesButtonY = 104f;
+        private const float PhysicsContactsButtonY = 158f;
+        private const float PhysicsButtonsExtraOffsetY = 112f;
         private const float ButtonsGroupOffsetY = 58f;
         private const float ExpandedPanelHeight = 595f;
+        private static readonly Color PhysButtonOnColor = new Color(0.2f, 0.62f, 0.32f, 1f);
 
         [SerializeField] private Button _toggle;
         [SerializeField] private RectTransform _panel;
@@ -26,6 +31,13 @@ namespace JuiceZuneloCash.Runtime.UI
         private GameUI _ui;
         private Text _adFailLabel;
         private bool _mergeOneLayoutApplied;
+        private Button _physShapesButton;
+        private Button _physContactsButton;
+        private Text _physShapesLabel;
+        private Text _physContactsLabel;
+        private bool _physicsButtonsLayoutApplied;
+        private Color _physButtonOffColor = Color.white;
+        private float _physLabelRefreshTimer;
 
         public bool IsOpen => _panel != null && _panel.gameObject.activeSelf;
 
@@ -42,6 +54,7 @@ namespace JuiceZuneloCash.Runtime.UI
         {
             EnsureCollected();
             EnsureMergeOneButton();
+            EnsurePhysicsDebugButtons();
             _ui = ui;
 #if !UNITY_EDITOR && !DEVELOPMENT_BUILD
             _toggle.gameObject.SetActive(false);
@@ -67,6 +80,151 @@ namespace JuiceZuneloCash.Runtime.UI
             {
                 _mergeOneButton.onClick.RemoveAllListeners();
                 _mergeOneButton.onClick.AddListener(AddOneMerge);
+            }
+
+            if (_physShapesButton != null)
+            {
+                _physShapesButton.onClick.RemoveAllListeners();
+                _physShapesButton.onClick.AddListener(TogglePhysicsShapes);
+            }
+            if (_physContactsButton != null)
+            {
+                _physContactsButton.onClick.RemoveAllListeners();
+                _physContactsButton.onClick.AddListener(TogglePhysicsContacts);
+            }
+            RefreshPhysicsDebugButtons();
+        }
+
+        private void EnsurePhysicsDebugButtons()
+        {
+            if (_panel == null)
+            {
+                return;
+            }
+
+            EnsureMergeOneButton();
+
+            GameObject template = _mergeOneButton != null
+                ? _mergeOneButton.gameObject
+                : (_buttons != null && _buttons.Length > 1 && _buttons[1] != null ? _buttons[1].gameObject : null);
+            if (template == null)
+            {
+                return;
+            }
+
+            if (_physShapesButton == null)
+            {
+                Transform existing = _panel.Find("PhysicsShapesButton");
+                _physShapesButton = existing != null
+                    ? existing.GetComponent<Button>()
+                    : Instantiate(template, _panel, false).GetComponent<Button>();
+                _physShapesButton.gameObject.name = "PhysicsShapesButton";
+            }
+
+            if (_physContactsButton == null)
+            {
+                Transform existing = _panel.Find("PhysicsContactsButton");
+                _physContactsButton = existing != null
+                    ? existing.GetComponent<Button>()
+                    : Instantiate(template, _panel, false).GetComponent<Button>();
+                _physContactsButton.gameObject.name = "PhysicsContactsButton";
+            }
+
+            _physShapesLabel = _physShapesButton.GetComponentInChildren<Text>(true);
+            _physContactsLabel = _physContactsButton.GetComponentInChildren<Text>(true);
+
+            LayoutPhysButton(_physShapesButton, PhysicsShapesButtonY);
+            LayoutPhysButton(_physContactsButton, PhysicsContactsButtonY);
+
+            if (!_physicsButtonsLayoutApplied)
+            {
+                _physicsButtonsLayoutApplied = true;
+                if (_buttons != null && _buttons.Length > 1 && _buttons[1] != null)
+                {
+                    Image srcImage = _buttons[1].GetComponent<Image>();
+                    if (srcImage != null) _physButtonOffColor = srcImage.color;
+                }
+                else if (_mergeOneButton != null)
+                {
+                    Image srcImage = _mergeOneButton.GetComponent<Image>();
+                    if (srcImage != null) _physButtonOffColor = new Color(srcImage.color.r, srcImage.color.g, srcImage.color.b, srcImage.color.a);
+                }
+
+                Transform buttonsGroup = _panel.Find("Buttons");
+                if (buttonsGroup is RectTransform groupRect)
+                {
+                    groupRect.anchoredPosition = new Vector2(
+                        groupRect.anchoredPosition.x,
+                        groupRect.anchoredPosition.y - PhysicsButtonsExtraOffsetY);
+                }
+
+                Vector2 panelSize = _panel.sizeDelta;
+                _panel.sizeDelta = new Vector2(panelSize.x, panelSize.y + PhysicsButtonsExtraOffsetY);
+            }
+        }
+
+        private static void LayoutPhysButton(Button button, float yOffset)
+        {
+            if (button == null) return;
+            RectTransform rect = button.GetComponent<RectTransform>();
+            rect.anchorMin = new Vector2(0f, 1f);
+            rect.anchorMax = new Vector2(0f, 1f);
+            rect.pivot = new Vector2(0f, 1f);
+            rect.sizeDelta = new Vector2(312f, 46f);
+            rect.anchoredPosition = new Vector2(24f, -yOffset);
+        }
+
+        private void TogglePhysicsShapes()
+        {
+            BoardController board = _ui != null && _ui.Boot != null ? _ui.Boot.Board : null;
+            if (board != null)
+            {
+                board.PhysicsDebug.ShowShapes = !board.PhysicsDebug.ShowShapes;
+            }
+            RefreshPhysicsDebugButtons();
+        }
+
+        private void TogglePhysicsContacts()
+        {
+            BoardController board = _ui != null && _ui.Boot != null ? _ui.Boot.Board : null;
+            if (board != null)
+            {
+                GlassPhysicsDebugDrawer dbg = board.PhysicsDebug;
+                dbg.ShowContacts = !dbg.ShowContacts;
+                if (dbg.ShowContacts && !dbg.ShowShapes) dbg.ShowShapes = true;
+            }
+            RefreshPhysicsDebugButtons();
+        }
+
+        private void RefreshPhysicsDebugButtons()
+        {
+            BoardController board = _ui != null && _ui.Boot != null ? _ui.Boot.Board : null;
+            GlassPhysicsDebugDrawer dbg = board != null ? board.GetComponent<GlassPhysicsDebugDrawer>() : null;
+            bool shapesOn = dbg != null && dbg.ShowShapes;
+            bool contactsOn = dbg != null && dbg.ShowContacts;
+
+            SetPhysButtonState(_physShapesButton, _physShapesLabel, "Phys Shapes", shapesOn);
+            SetPhysButtonState(_physContactsButton, _physContactsLabel, "Phys Contacts", contactsOn);
+        }
+
+        private void SetPhysButtonState(Button button, Text label, string title, bool on)
+        {
+            if (label != null) label.text = title + ": " + (on ? "ON" : "OFF");
+            if (button != null)
+            {
+                Image image = button.GetComponent<Image>();
+                if (image != null) image.color = on ? PhysButtonOnColor : _physButtonOffColor;
+            }
+        }
+
+        private void Update()
+        {
+            if (!IsOpen || _physShapesButton == null) return;
+            _physLabelRefreshTimer -= Time.unscaledDeltaTime;
+            if (_physLabelRefreshTimer <= 0f)
+            {
+                _physLabelRefreshTimer = 0.2f;
+                RefreshPhysicsDebugButtons();
             }
         }
 

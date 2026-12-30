@@ -46,9 +46,16 @@ namespace JuiceZuneloCash.Core.GlassSim
         public static GlassBody Create(int handle, int tier, GlassVec2 position, GlassVec2 velocity, float growth)
         {
             GlassTierDefinition def = GlassTierCatalog.Get(tier);
-            float footDepth = def.FootDepthOverride > 0f
-                ? def.FootDepthOverride
-                : def.FootDepth * GlassTuning.Table.FarEdgeDepthScale;
+            bool measured = def.MeasuredBaked && GlassTierCatalog.OwnArtFootprints;
+            float bodyRadius = measured ? def.MeasuredBodyRadius : def.BodyRadius;
+            float rimRadius = measured ? def.MeasuredRimRadius : def.RimRadius;
+            float footDepth = (measured && def.MeasuredFootDepth > 0f)
+                ? def.MeasuredFootDepth
+                : (def.FootDepthOverride > 0f
+                    ? def.FootDepthOverride
+                    : def.FootDepth * GlassTuning.Table.FarEdgeDepthScale);
+            float edgeReach = (measured && def.MeasuredEdgeReach > 0f) ? def.MeasuredEdgeReach : def.EdgeReach;
+            GlassVec2 footShift = measured ? def.MeasuredFootShift : def.FootShift;
 
             return new GlassBody
             {
@@ -58,15 +65,15 @@ namespace JuiceZuneloCash.Core.GlassSim
                 Velocity = velocity,
                 Heft = def.Heft,
                 Size = 1f,
-                BaseBodyRadius = def.BodyRadius * GlassTuning.Fusion.BodyRadiusBoost,
-                BaseRimRadius = def.RimRadius * GlassTuning.Fusion.RimRadiusBoost,
+                BaseBodyRadius = bodyRadius * GlassTuning.Fusion.BodyRadiusBoost,
+                BaseRimRadius = rimRadius * GlassTuning.Fusion.RimRadiusBoost,
                 BaseFootDepth = footDepth,
                 BasePackDepth = footDepth * GlassTuning.Fusion.FootDepthBoost * def.PackDepthScale,
-                BaseEdgeReach = def.EdgeReach,
+                BaseEdgeReach = edgeReach,
                 BaseFarReach = def.FarReach,
                 Growth = growth,
                 GrowthHeld = false,
-                FootShift = def.FootShift,
+                FootShift = footShift,
                 FuseCooldown = 0f,
                 Retired = false,
                 IsBomb = tier == 17,

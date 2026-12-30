@@ -109,24 +109,28 @@ namespace JuiceZuneloCash.Tests
         [Test]
         public void GlassBodyCreate_BaseValuesAndGrowthDerivation()
         {
+            GlassTierDefinition d1 = GlassTierCatalog.Get(1);
             GlassBody t1 = GlassBody.Create(7, 1, new GlassVec2(1f, 2f), new GlassVec2(0f, -3f), 1f);
-            Assert.AreEqual(0.72f * 1.1f, t1.BaseBodyRadius, Tol);
-            Assert.AreEqual(0.56f, t1.BaseRimRadius, Tol);
-            Assert.AreEqual(0.29f * 0.35f, t1.BaseFootDepth, Tol);
-            Assert.AreEqual(t1.BaseFootDepth * 2.25f * 1.0f, t1.BasePackDepth, Tol);
-            Assert.AreEqual(0.53f, t1.Heft, Tol);
+            Assert.AreEqual((d1.MeasuredBaked ? d1.MeasuredBodyRadius : d1.BodyRadius) * GlassTuning.Fusion.BodyRadiusBoost, t1.BaseBodyRadius, Tol);
+            Assert.AreEqual((d1.MeasuredBaked ? d1.MeasuredRimRadius : d1.RimRadius) * GlassTuning.Fusion.RimRadiusBoost, t1.BaseRimRadius, Tol);
+            Assert.AreEqual(ExpectedFootDepth(d1), t1.BaseFootDepth, Tol);
+            Assert.AreEqual(t1.BaseFootDepth * GlassTuning.Fusion.FootDepthBoost * d1.PackDepthScale, t1.BasePackDepth, Tol);
+            Assert.AreEqual(d1.Heft, t1.Heft, Tol);
             Assert.AreEqual(1f, t1.Size, Tol);
             Assert.AreEqual(4, t1.RicochetsLeft);
             Assert.IsFalse(t1.IsBomb);
-            Assert.AreEqual(new GlassVec2(0f, -0.68f).X, t1.FootShift.X, Tol);
-            Assert.AreEqual(-0.68f, t1.FootShift.Y, Tol);
+            GlassVec2 expectedShift1 = d1.MeasuredBaked ? d1.MeasuredFootShift : d1.FootShift;
+            Assert.AreEqual(expectedShift1.X, t1.FootShift.X, Tol);
+            Assert.AreEqual(expectedShift1.Y, t1.FootShift.Y, Tol);
 
+            GlassTierDefinition d10 = GlassTierCatalog.Get(10);
             GlassBody t10 = GlassBody.Create(10, 10, new GlassVec2(0f, 0f), new GlassVec2(0f, 0f), 1f);
-            Assert.AreEqual(0.85f, t10.BaseFootDepth, Tol, "T10 uses footDepthOverride directly");
+            Assert.AreEqual(ExpectedFootDepth(d10), t10.BaseFootDepth, Tol, "T10 footDepth follows Measured (when baked) or override fallback rule");
 
+            GlassTierDefinition d9 = GlassTierCatalog.Get(9);
             GlassBody t9 = GlassBody.Create(9, 9, new GlassVec2(0f, 0f), new GlassVec2(0f, 0f), 1f);
-            Assert.AreEqual(0.7f, GlassTierCatalog.Get(9).PackDepthScale, Tol);
-            Assert.AreEqual(t9.BaseFootDepth * 2.25f * 0.7f, t9.BasePackDepth, Tol);
+            Assert.Greater(d9.PackDepthScale, 0f);
+            Assert.AreEqual(t9.BaseFootDepth * GlassTuning.Fusion.FootDepthBoost * d9.PackDepthScale, t9.BasePackDepth, Tol);
 
             GlassBody bomb = GlassBody.Create(17, 17, new GlassVec2(0f, 0f), new GlassVec2(0f, 0f), 1f);
             Assert.IsTrue(bomb.IsBomb);
@@ -150,12 +154,15 @@ namespace JuiceZuneloCash.Tests
             GlassBody b = GlassBody.Create(2, 1, new GlassVec2(0f, 0f), new GlassVec2(0f, 0f), 1f);
             PairFootprint fp = PairShape.Compute(in a, in b);
 
-            float expectedRadius = 2f * (0.29f * 0.35f * 2.25f);
-            float mid = 2f * GlassTierCatalog.PairContact[0].X;
+            GlassVec2 reach = GlassTierCatalog.ActivePairContact[0];
+            float w1 = a.Growth * a.Size * reach.X + b.Growth * b.Size * reach.Y;
+            float w2 = b.Growth * b.Size * reach.X + a.Growth * a.Size * reach.Y;
+            float mid = (w1 + w2) * 0.5f;
+            float expectedRadius = a.PackDepth + b.PackDepth;
             Assert.AreEqual(expectedRadius, fp.Radius, Tol);
             Assert.AreEqual(mid - fp.Radius, fp.HalfLength, Tol);
             Assert.AreEqual(mid, fp.HalfLength + fp.Radius, Tol);
-            Assert.AreEqual(0f, fp.Shift.X, Tol);
+            Assert.AreEqual((w1 - w2) * 0.5f, fp.Shift.X, Tol);
             Assert.AreEqual(0f, fp.Shift.Y, Tol);
             Assert.AreEqual(-1, fp.PolarAB);
             Assert.AreEqual(-1, fp.PolarBA);
@@ -175,11 +182,12 @@ namespace JuiceZuneloCash.Tests
             GlassBody b = GlassBody.Create(2, 2, new GlassVec2(0f, 0f), new GlassVec2(0f, 0f), 1f);
             PairFootprint fp = PairShape.Compute(in a, in b);
 
-            GlassVec2 reachAB = GlassTierCatalog.PairContact[1];
-            GlassVec2 reachBA = GlassTierCatalog.PairContact[17];
+            GlassVec2 reachAB = GlassTierCatalog.ActivePairContact[1];
+            GlassVec2 reachBA = GlassTierCatalog.ActivePairContact[17];
             float w1 = a.Growth * a.Size * reachAB.X + b.Growth * b.Size * reachAB.Y;
             float w2 = b.Growth * b.Size * reachBA.X + a.Growth * a.Size * reachBA.Y;
             float mid = (w1 + w2) * 0.5f;
+            Assert.AreEqual(a.PackDepth + b.PackDepth, fp.Radius, Tol);
             Assert.AreEqual(mid, fp.HalfLength + fp.Radius, Tol);
             Assert.AreEqual((w1 - w2) * 0.5f, fp.Shift.X, Tol);
         }
@@ -191,11 +199,20 @@ namespace JuiceZuneloCash.Tests
             Assert.AreEqual(289, GlassTierCatalog.PairContact.Length);
             Assert.AreEqual(17, GlassTierCatalog.PairContactTiers);
             Assert.IsTrue(GlassTierCatalog.OwnArtFootprints);
-            Assert.IsNull(GlassTierCatalog.MeasuredPairContact);
+            Assert.IsNotNull(GlassTierCatalog.MeasuredPairContact);
+            Assert.AreEqual(289, GlassTierCatalog.MeasuredPairContact.Length);
+            Assert.AreSame(GlassTierCatalog.MeasuredPairContact, GlassTierCatalog.ActivePairContact);
+            Assert.IsTrue(GlassTierCatalog.Get(1).MeasuredBaked);
             Assert.AreEqual(0.53f, GlassTierCatalog.Definitions[0].Heft, Tol);
             Assert.AreEqual(0.7968f, GlassTierCatalog.PairContact[0].X, Tol);
             Assert.AreEqual(1, GlassTierCatalog.Get(1).Tier);
             Assert.AreEqual(17, GlassTierCatalog.Get(17).Tier);
+        }
+
+        private static float ExpectedFootDepth(GlassTierDefinition def)
+        {
+            if (def.MeasuredBaked && def.MeasuredFootDepth > 0f) return def.MeasuredFootDepth;
+            return def.FootDepthOverride > 0f ? def.FootDepthOverride : def.FootDepth * GlassTuning.Table.FarEdgeDepthScale;
         }
     }
 }

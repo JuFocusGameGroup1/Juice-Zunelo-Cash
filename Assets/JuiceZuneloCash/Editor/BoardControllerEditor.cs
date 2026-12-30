@@ -10,6 +10,53 @@ namespace JuiceZuneloCash.EditorTools
     public sealed class BoardControllerEditor : Editor
     {
         private bool _foldoutTierParams;
+        private bool _tierScaleFoldout = true;
+        private bool _editorPreview = true;
+        private int _editTier = 1;
+        private GameObject _previewGo;
+        private SpriteRenderer _previewSr;
+
+        private static readonly string[] TierOptionNames =
+        {
+            "1号杯 (T1)", "2号杯 (T2)", "3号杯 (T3)", "4号杯 (T4)",
+            "5号杯 (T5)", "6号杯 (T6)", "7号杯 (T7)", "8号杯 (T8)",
+            "9号杯 (T9)", "10号杯 (T10)", "11号杯 (T11)", "12号杯 (T12)",
+            "13号杯 (T13)", "14号杯 (T14)", "15号杯 (T15)", "16号杯 (T16)"
+        };
+
+        private void OnEnable()
+        {
+            EditorApplication.update += OnEditorUpdate;
+        }
+
+        private void OnDisable()
+        {
+            EditorApplication.update -= OnEditorUpdate;
+            DestroyPreviewObject();
+        }
+
+        private void OnDestroy()
+        {
+            EditorApplication.update -= OnEditorUpdate;
+            DestroyPreviewObject();
+        }
+
+        private void OnEditorUpdate()
+        {
+            BoardController board = target as BoardController;
+            bool keep = _editorPreview && board != null && Selection.activeObject == board;
+            if (!keep) DestroyPreviewObject();
+        }
+
+        private void DestroyPreviewObject()
+        {
+            if (_previewGo != null)
+            {
+                DestroyImmediate(_previewGo);
+            }
+            _previewGo = null;
+            _previewSr = null;
+        }
 
         private static readonly int[] QuickParamTiers = { 1, 4, 10, 16, 17 };
 
@@ -87,6 +134,10 @@ namespace JuiceZuneloCash.EditorTools
                 + "拖拽只改变物理边界，不改变杯子大小或速度的映射 k/offset。"
                 + "保存到 Prefab：在 Inspector 顶部点 Overrides → Apply All（或进入 Board.prefab 的 Prefab Mode 编辑保存）。",
                 MessageType.Info);
+            EditorGUILayout.HelpBox(
+                "场景按档位预览：选中 Board 后 Scene 视图发射点上方 1.2 处显示当前选中档贴图与青色碰撞椭圆/品红融合参考椭圆，直接拖右端手柄改宽、上端手柄改高（写回该档 W/H 倍率）。"
+                + "全局 Ellipse Scale 仍用 Inspector 里的滑条调整。",
+                MessageType.None);
             EditorGUILayout.EndVertical();
 
             EditorGUILayout.Space(6f);
@@ -100,7 +151,7 @@ namespace JuiceZuneloCash.EditorTools
             EditorGUILayout.PropertyField(serializedObject.FindProperty("_debugDrawFootprintMarkers"),
                 new GUIContent("碰撞锚点十字与物理底边", "PairFootprint 下青色十字为 FootCenter、橙线为 body.BottomEdgeY；Capsule 下青色十字为胶囊中心、橙线为胶囊底边。"));
             EditorGUILayout.PropertyField(serializedObject.FindProperty("_debugDrawContactEllipses"),
-                new GUIContent("碰撞轮廓与融合圈", "PairFootprint 下为邻近杯对真实 PairShape 黄色碰撞椭圆与品红融合外扩椭圆；Capsule 下品红为 r+fuseGap 精确等距外扩胶囊。"));
+                new GUIContent("碰撞轮廓与融合圈", "PairFootprint 下黄色为两杯组合的中心轨迹椭圆（B 足印中心相对 A 的触发轨迹，不是单杯大小）与品红外扩椭圆；Capsule 下品红为 r+fuseGap 等距外扩胶囊。"));
             if (EditorGUI.EndChangeCheck())
             {
                 serializedObject.ApplyModifiedProperties();
@@ -111,6 +162,106 @@ namespace JuiceZuneloCash.EditorTools
             {
                 serializedObject.ApplyModifiedProperties();
             }
+
+            EditorGUILayout.HelpBox(
+                "运行时物理 Debug（右上角悬浮面板 / F3 / F4，Game 视图与真机可见）：青色椭圆 = 单杯自身碰撞轮廓（PairShape 半轴减半，两椭圆相切即碰撞，非融合范围）；"
+                + "点 FuseGap 按钮开启品红轮廓 = 单杯融合检测参考轮廓（半轴加 EffectiveFuseGap/2，两品红轮廓相交即可能融合）；橙色=飞行中，白色线=接触与法线，品红连线=融合候选对。",
+                MessageType.None);
+            using (new EditorGUI.DisabledScope(!Application.isPlaying))
+            {
+                if (GUILayout.Button("在 Game 视图切换物理 Debug (F3)"))
+                {
+                    var dbg = board.PhysicsDebug;
+                    dbg.ShowShapes = !dbg.ShowShapes;
+                }
+            }
+
+            EditorGUILayout.Space(4f);
+            EnsureTierScalesArraySize();
+            serializedObject.Update();
+            EditorGUI.BeginChangeCheck();
+            EditorGUILayout.LabelField("Editor 场景可视化编辑（不进 Play 直接调档）", EditorStyles.boldLabel);
+            _editorPreview = EditorGUILayout.ToggleLeft("在 Scene 视图显示档位预览与手柄", _editorPreview);
+            EditorGUILayout.BeginHorizontal();
+            if (GUILayout.Button("<", GUILayout.Width(24)))
+            {
+                _editTier = _editTier <= 1 ? 16 : _editTier - 1;
+            }
+            _editTier = EditorGUILayout.Popup(_editTier - 1, TierOptionNames, GUILayout.MinWidth(110)) + 1;
+            if (GUILayout.Button(">", GUILayout.Width(24)))
+            {
+                _editTier = _editTier >= 16 ? 1 : _editTier + 1;
+            }
+            EditorGUILayout.EndHorizontal();
+
+            SerializedProperty tierArr = serializedObject.FindProperty("_settings.TierEllipseScales");
+            if (tierArr != null && tierArr.arraySize >= _editTier)
+            {
+                SerializedProperty curEl = tierArr.GetArrayElementAtIndex(_editTier - 1);
+                if (curEl != null)
+                {
+                    SerializedProperty curW = curEl.FindPropertyRelative("width");
+                    SerializedProperty curH = curEl.FindPropertyRelative("height");
+                    if (curW != null && curH != null)
+                    {
+                        curW.floatValue = EditorGUILayout.Slider("当前档 W", curW.floatValue, 0.2f, 2f);
+                        curH.floatValue = EditorGUILayout.Slider("当前档 H", curH.floatValue, 0.2f, 2f);
+                    }
+                }
+            }
+            if (EditorGUI.EndChangeCheck()) SceneView.RepaintAll();
+            serializedObject.ApplyModifiedProperties();
+            EditorGUILayout.HelpBox(
+                "无需进入 Play：在 Scene 视图选中 Board，拖动椭圆右端/上端手柄调整该档碰撞椭圆的宽/高。取消选中自动隐藏预览。",
+                MessageType.Info);
+
+            EditorGUILayout.Space(4f);
+            serializedObject.Update();
+            _tierScaleFoldout = EditorGUILayout.Foldout(_tierScaleFoldout, "按档位椭圆倍率（T1~T16）", true);
+            if (_tierScaleFoldout)
+            {
+                EditorGUILayout.LabelField("配对椭圆缩放 = 两档倍率均值 × 全局缩放（上方 Ellipse Scale 为全局乘数）。", EditorStyles.miniLabel);
+                SerializedProperty arrProp = serializedObject.FindProperty("_settings.TierEllipseScales");
+                if (arrProp != null && arrProp.isArray)
+                {
+                    if (GUILayout.Button("全部重置为 1"))
+                    {
+                        for (int i = 0; i < arrProp.arraySize; i++)
+                        {
+                            SerializedProperty el = arrProp.GetArrayElementAtIndex(i);
+                            if (el == null) continue;
+                            SerializedProperty wp = el.FindPropertyRelative("width");
+                            SerializedProperty hp = el.FindPropertyRelative("height");
+                            if (wp != null) wp.floatValue = 1f;
+                            if (hp != null) hp.floatValue = 1f;
+                        }
+                        serializedObject.ApplyModifiedProperties();
+                        SceneView.RepaintAll();
+                    }
+
+                    int count = Mathf.Min(16, arrProp.arraySize);
+                    for (int i = 0; i < count; i++)
+                    {
+                        SerializedProperty el = arrProp.GetArrayElementAtIndex(i);
+                        if (el == null) continue;
+                        SerializedProperty wp = el.FindPropertyRelative("width");
+                        SerializedProperty hp = el.FindPropertyRelative("height");
+                        if (wp == null || hp == null) continue;
+
+                        EditorGUILayout.BeginHorizontal();
+                        EditorGUILayout.LabelField("T" + (i + 1), GUILayout.Width(26));
+                        EditorGUILayout.LabelField("W", GUILayout.Width(12));
+                        float wVal = EditorGUILayout.Slider(wp.floatValue, 0.3f, 2f, GUILayout.MinWidth(60));
+                        EditorGUILayout.LabelField("H", GUILayout.Width(12));
+                        float hVal = EditorGUILayout.Slider(hp.floatValue, 0.3f, 2f, GUILayout.MinWidth(60));
+                        EditorGUILayout.EndHorizontal();
+
+                        wp.floatValue = Mathf.Clamp(wVal, 0.2f, 2f);
+                        hp.floatValue = Mathf.Clamp(hVal, 0.2f, 2f);
+                    }
+                }
+            }
+            serializedObject.ApplyModifiedProperties();
 
             bool useCapsule = serializedObject.FindProperty("_settings.UseCapsuleCollision").boolValue;
             string foldoutTitle = useCapsule
@@ -351,7 +502,187 @@ namespace JuiceZuneloCash.EditorTools
                 }
             }
 
+            DrawEllipseTierPreviewAndHandles(board, map, planeZ);
+
             Handles.color = prevColor;
+        }
+
+        private void EnsureTierScalesArraySize()
+        {
+            serializedObject.Update();
+            SerializedProperty arrProp = serializedObject.FindProperty("_settings.TierEllipseScales");
+            if (arrProp == null || !arrProp.isArray) return;
+            bool changed = false;
+            if (arrProp.arraySize != 16)
+            {
+                arrProp.arraySize = 16;
+                changed = true;
+            }
+            for (int i = 0; i < 16; i++)
+            {
+                SerializedProperty el = arrProp.GetArrayElementAtIndex(i);
+                if (el == null) continue;
+                SerializedProperty wp = el.FindPropertyRelative("width");
+                SerializedProperty hp = el.FindPropertyRelative("height");
+                if (wp != null && wp.floatValue <= 0f) { wp.floatValue = 1f; changed = true; }
+                if (hp != null && hp.floatValue <= 0f) { hp.floatValue = 1f; changed = true; }
+            }
+            if (changed) serializedObject.ApplyModifiedProperties();
+        }
+
+        private void EnsurePreviewObject(Sprite sprite, Vector3 rootPos, float cupScale)
+        {
+            if (_previewGo == null || _previewSr == null)
+            {
+                DestroyPreviewObject();
+                _previewGo = new GameObject("GlassEllipseEditPreview");
+                _previewGo.hideFlags = HideFlags.HideAndDontSave;
+                _previewGo.transform.localScale = Vector3.one;
+
+                var visualGo = new GameObject("Visual");
+                visualGo.transform.SetParent(_previewGo.transform, false);
+                _previewSr = visualGo.AddComponent<SpriteRenderer>();
+                _previewSr.sortingOrder = 2500;
+            }
+
+            _previewGo.transform.position = rootPos;
+            _previewGo.transform.rotation = Quaternion.identity;
+            _previewGo.transform.localScale = Vector3.one;
+
+            _previewSr.sprite = sprite;
+            _previewSr.sortingOrder = 2500;
+            Transform vt = _previewSr.transform;
+            vt.localScale = new Vector3(cupScale, cupScale, 1f);
+            if (sprite != null)
+            {
+                float bottomOffset = -sprite.bounds.min.y;
+                vt.localPosition = new Vector3(0f, bottomOffset * cupScale, 0f);
+            }
+            else
+            {
+                vt.localPosition = Vector3.zero;
+            }
+        }
+
+        private static GameArt ResolveArtForPreview(SerializedObject so)
+        {
+            SerializedProperty artProp = so.FindProperty("_art");
+            if (artProp != null && artProp.objectReferenceValue is GameArt art) return art;
+            string[] guids = AssetDatabase.FindAssets("t:GameArt");
+            if (guids != null && guids.Length > 0)
+            {
+                return AssetDatabase.LoadAssetAtPath<GameArt>(AssetDatabase.GUIDToAssetPath(guids[0]));
+            }
+            return null;
+        }
+
+        private static void DrawEllipseLoopHandles(Vector3 center, float ux, float uy, Color color)
+        {
+            Handles.color = color;
+            Vector3 prev = center + new Vector3(ux, 0f, 0f);
+            for (int s = 1; s <= 32; s++)
+            {
+                float theta = (s * Mathf.PI * 2f) / 32f;
+                Vector3 cur = center + new Vector3(ux * Mathf.Cos(theta), uy * Mathf.Sin(theta), 0f);
+                Handles.DrawLine(prev, cur);
+                prev = cur;
+            }
+        }
+
+        private void DrawEllipseTierPreviewAndHandles(BoardController board, GlassBoardMapping map, float planeZ)
+        {
+            if (!_editorPreview || board == null)
+            {
+                DestroyPreviewObject();
+                return;
+            }
+
+            SerializedProperty useCapsuleProp = serializedObject.FindProperty("_settings.UseCapsuleCollision");
+            if (useCapsuleProp != null && useCapsuleProp.boolValue)
+            {
+                DestroyPreviewObject();
+                Handles.Label(
+                    new Vector3(board.ShooterPosition.x, board.ShooterPosition.y + 1.2f, planeZ),
+                    "Capsule 模式下该预览隐藏，请关闭 Use Capsule Collision");
+                return;
+            }
+
+            EnsureTierScalesArraySize();
+            serializedObject.Update();
+            SerializedProperty arrProp = serializedObject.FindProperty("_settings.TierEllipseScales");
+            if (arrProp == null || arrProp.arraySize < _editTier) return;
+            SerializedProperty el = arrProp.GetArrayElementAtIndex(_editTier - 1);
+            SerializedProperty wProp = el != null ? el.FindPropertyRelative("width") : null;
+            SerializedProperty hProp = el != null ? el.FindPropertyRelative("height") : null;
+            if (wProp == null || hProp == null) return;
+
+            SerializedProperty gwProp = serializedObject.FindProperty("_settings.EllipseWidthScale");
+            SerializedProperty ghProp = serializedObject.FindProperty("_settings.EllipseHeightScale");
+            float globalW = gwProp != null ? Mathf.Max(0.01f, gwProp.floatValue) : 1f;
+            float globalH = ghProp != null ? Mathf.Max(0.01f, ghProp.floatValue) : 1f;
+            float tierW = wProp.floatValue;
+            float tierH = hProp.floatValue;
+            float ws = globalW * tierW;
+            float hs = globalH * tierH;
+
+            Vector3 p = new Vector3(board.ShooterPosition.x, board.ShooterPosition.y + 1.2f, planeZ);
+            float cupScale = board.Settings != null ? Mathf.Max(0.05f, board.Settings.CupScale) : 1f;
+            GameArt art = ResolveArtForPreview(serializedObject);
+            Sprite sprite = art != null ? art.Cup(_editTier) : null;
+            EnsurePreviewObject(sprite, p, cupScale);
+
+            float k = map.UnityPerPhysics;
+            GlassBody sample = GlassBody.Create(1, _editTier, default(GlassVec2), default(GlassVec2), 1f);
+            PairFootprint baseFp = PairShape.Compute(in sample, in sample, 1f, 1f);
+            PairFootprint scaledFp = PairShape.Compute(in sample, in sample, ws, hs);
+
+            float baseHalfA0 = (baseFp.HalfLength + baseFp.Radius) * 0.5f;
+            float baseHalfB0 = baseFp.Radius * 0.5f;
+            float ux = (scaledFp.HalfLength + scaledFp.Radius) * 0.5f * k;
+            float uy = scaledFp.Radius * 0.5f * k;
+
+            Vector3 c = _previewGo != null ? _previewGo.transform.position : p;
+
+            DrawEllipseLoopHandles(c, ux, uy, new Color(0.1f, 0.95f, 1f, 1f));
+            float fuseHalfK = GlassTuning.Fusion.FuseGap * 0.5f * k;
+            DrawEllipseLoopHandles(c, ux + fuseHalfK, uy + fuseHalfK, new Color(1f, 0.3f, 0.8f, 0.85f));
+
+            const float arm = 0.06f;
+            Handles.color = new Color(0.2f, 0.85f, 1f, 1f);
+            Handles.DrawLine(new Vector3(c.x - arm, c.y, c.z), new Vector3(c.x + arm, c.y, c.z));
+            Handles.DrawLine(new Vector3(c.x, c.y - arm, c.z), new Vector3(c.x, c.y + arm, c.z));
+
+            Handles.Label(
+                new Vector3(c.x - ux, c.y + Mathf.Max(uy, 0.3f) + 0.2f, c.z),
+                string.Format("Edit T{0}: W={1:0.00} H={2:0.00} (青色=碰撞, 品红=融合参考)", _editTier, tierW, tierH));
+
+            Vector3 rightPos = c + new Vector3(ux, 0f, 0f);
+            EditorGUI.BeginChangeCheck();
+            Vector3 movedRight = Handles.FreeMoveHandle(
+                rightPos, HandleUtility.GetHandleSize(rightPos) * 0.13f, Vector3.zero, Handles.CircleHandleCap);
+            if (EditorGUI.EndChangeCheck())
+            {
+                float newUx = Mathf.Max(0.02f, Mathf.Abs(movedRight.x - c.x));
+                float newW = Mathf.Clamp((newUx / Mathf.Max(1e-5f, baseHalfA0 * k)) / globalW, 0.2f, 2f);
+                wProp.floatValue = newW;
+                serializedObject.ApplyModifiedProperties();
+                EditorUtility.SetDirty(board);
+                SceneView.RepaintAll();
+            }
+
+            Vector3 topPos = c + new Vector3(0f, uy, 0f);
+            EditorGUI.BeginChangeCheck();
+            Vector3 movedTop = Handles.FreeMoveHandle(
+                topPos, HandleUtility.GetHandleSize(topPos) * 0.13f, Vector3.zero, Handles.CircleHandleCap);
+            if (EditorGUI.EndChangeCheck())
+            {
+                float newUy = Mathf.Max(0.02f, Mathf.Abs(movedTop.y - c.y));
+                float newH = Mathf.Clamp((newUy / Mathf.Max(1e-5f, baseHalfB0 * k)) / globalH, 0.2f, 2f);
+                hProp.floatValue = newH;
+                serializedObject.ApplyModifiedProperties();
+                EditorUtility.SetDirty(board);
+                SceneView.RepaintAll();
+            }
         }
     }
 }

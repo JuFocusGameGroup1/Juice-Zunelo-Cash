@@ -9,7 +9,8 @@ namespace JuiceZuneloCash.Core.GlassSim
             float flightDecay = MathF.Pow(FlightDecayBase, dt);
             float slideDecay = MathF.Pow(SlideDecayBase, dt);
             float cornerDecay = MathF.Pow(GlassTuning.Table.CornerCalm, dt);
-            float restSpeedSq = GlassTuning.Slide.RestSpeed * GlassTuning.Slide.RestSpeed;
+            float rs = RestSpeed;
+            float restSpeedSq = rs * rs;
             float cap = GlassTuning.Slide.SpeedCap;
             float capSq = cap * cap;
 

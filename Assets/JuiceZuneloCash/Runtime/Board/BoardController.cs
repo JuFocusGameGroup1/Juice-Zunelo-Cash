@@ -113,6 +113,20 @@ namespace JuiceZuneloCash.Runtime.Board
 
         public BoardSettings Settings => _settings;
 
+        public Camera BoardCamera => _camera;
+
+        private GlassPhysicsDebugDrawer _physicsDebugDrawer;
+
+        public GlassPhysicsDebugDrawer PhysicsDebug => EnsurePhysicsDebugDrawer();
+
+        private GlassPhysicsDebugDrawer EnsurePhysicsDebugDrawer()
+        {
+            if (_physicsDebugDrawer == null) _physicsDebugDrawer = GetComponent<GlassPhysicsDebugDrawer>();
+            if (_physicsDebugDrawer == null) _physicsDebugDrawer = gameObject.AddComponent<GlassPhysicsDebugDrawer>();
+            _physicsDebugDrawer.Initialize(this);
+            return _physicsDebugDrawer;
+        }
+
         public GlassSimulation Simulation => _sim;
 
         public GlassBoardMapping Mapping
@@ -272,6 +286,7 @@ namespace JuiceZuneloCash.Runtime.Board
                 _sim = new GlassSimulation { MaxTierVanishes = true };
                 SubscribeSim();
             }
+            EnsurePhysicsDebugDrawer();
             SyncImpactSettings();
             // Mapping is ALWAYS built from the baseline table so custom corners never change k or offset.
             // Rebuild only when baseline inputs change (zero allocation per frame in steady state).
@@ -301,6 +316,21 @@ namespace JuiceZuneloCash.Runtime.Board
             _sim.WallGrip = Mathf.Max(0f, _settings.WallGrip);
             _sim.FlightDecayBase = Mathf.Max(0f, _settings.FlightDecayBase);
             _sim.SlideDecayBase = Mathf.Max(0f, _settings.SlideDecayBase);
+            _sim.RestSpeed = Mathf.Max(0f, _settings.RestSpeed);
+            _sim.PairWidthScale = Mathf.Max(0.05f, _settings.EllipseWidthScale);
+            _sim.PairHeightScale = Mathf.Max(0.05f, _settings.EllipseHeightScale);
+            TierEllipseScale[] scales = _settings.TierEllipseScales;
+            for (int i = 0; i < 16; i++)
+            {
+                float w = 1f, h = 1f;
+                if (scales != null && i < scales.Length && scales[i] != null)
+                {
+                    if (scales[i].width > 0f) w = scales[i].width;
+                    if (scales[i].height > 0f) h = scales[i].height;
+                }
+                if (_sim.PairTierWidthScale != null && i < _sim.PairTierWidthScale.Length) _sim.PairTierWidthScale[i] = w;
+                if (_sim.PairTierHeightScale != null && i < _sim.PairTierHeightScale.Length) _sim.PairTierHeightScale[i] = h;
+            }
         }
 
         private void SyncCollisionModeSettings()
@@ -654,6 +684,7 @@ namespace JuiceZuneloCash.Runtime.Board
         {
             TickCameraShake();
             SyncViews();
+            if (_physicsDebugDrawer != null) _physicsDebugDrawer.RenderFrame();
         }
 
         private void TickCameraShake()
@@ -2057,7 +2088,8 @@ namespace JuiceZuneloCash.Runtime.Board
                         if (b.Retired) continue;
                         if (_sim.ProvablyApart(i, j, fuseGap + 0.3f)) continue;
 
-                        PairFootprint fp = PairShape.Compute(in a, in b);
+                        _sim.GetPairScales(a.Tier, b.Tier, out float ws, out float hs);
+                        PairFootprint fp = PairShape.Compute(in a, in b, ws, hs);
                         Gizmos.color = new Color(1f, 0.85f, 0.1f);
                         DrawPairFootprintEllipse(map, in a, in fp, 0f);
                         Gizmos.color = new Color(1f, 0.3f, 0.8f);

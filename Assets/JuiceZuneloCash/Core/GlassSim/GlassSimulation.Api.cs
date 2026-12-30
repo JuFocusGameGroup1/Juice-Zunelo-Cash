@@ -9,6 +9,8 @@ namespace JuiceZuneloCash.Core.GlassSim
             GlassBody old = _bodies[slot];
             if (old.Retired) return false;
 
+            // Shares GlassBody.Create base-field formula (Measured or fallback); Position is preserved while
+            // FootShift and Base* come from the new tier, matching SetTier position semantics.
             GlassBody nb = GlassBody.Create(handle, tier, old.Position, old.Velocity, old.Growth);
             nb.Size = old.Size;
             nb.GrowthHeld = old.GrowthHeld;
