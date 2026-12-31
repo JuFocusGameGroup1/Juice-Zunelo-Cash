@@ -35,6 +35,17 @@ namespace JuiceZuneloCash.Core.Withdraw
 
         public int CompletedWithdrawals { get; private set; }
 
+        /// <summary>原生协议里的 completedCycles（已完成的本轮循环次数，对齐 Casual WithdrawalProgressState.completedCycles）。</summary>
+        public int CompletedCycles { get; private set; }
+
+        /// <summary>已向安卓发送等待确认的阶段；只有请求过的阶段回传才会被 ConfirmNativeStage 接受。</summary>
+        public int PendingNativeStage { get; private set; }
+
+        private int _pendingNativeCycle;
+
+        /// <summary>下一阶段编号：阶段 1→2、2→3、阶段 3→1（完成本轮进入下一轮表2）。</summary>
+        public int NextNativeStage => Stage == WithdrawStage.IdentityVerification ? 1 : (int)Stage + 1;
+
         /// <summary>本轮等级要求开始时的真实实际等级（非首次表2从这里起算再升 145 级）.</summary>
         public int LevelStageStartActualLevel { get; private set; }
 
@@ -289,7 +300,61 @@ namespace JuiceZuneloCash.Core.Withdraw
             RemainingIdentityAmount = IdentityTarget;
         }
 
-        // ---- 阶段四: 提取审核 ------------------------------------------------
+        // ---- 原生 SDK 阶段确认（对齐 Casual WithdrawalProgressService） ---------
+
+        /// <summary>记录已向安卓发送的阶段请求；点击打开提现页本身不推进阶段。</summary>
+        public bool RequestNativeStage()
+        {
+            PendingNativeStage = NextNativeStage;
+            _pendingNativeCycle = CompletedCycles;
+            return true;
+        }
+
+        /// <summary>
+        /// 安卓确认回传 withdrawStage 后推进阶段：重复、跳级、未请求或旧轮次回调一律忽略。
+        /// 阶段 3 回传 1 表示本轮提现完成，进入下一轮表 2 等级要求。
+        /// </summary>
+        public bool ConfirmNativeStage(int stage, int? completedCycles = null)
+        {
+            if (stage < 1 || stage > 3 || stage != NextNativeStage ||
+                PendingNativeStage != stage || _pendingNativeCycle != CompletedCycles ||
+                (completedCycles.HasValue && completedCycles.Value != CompletedCycles))
+            {
+                return false;
+            }
+
+            WithdrawStage from = Stage;
+            if (stage == 1)
+            {
+                int completedTargetBigLevel = TargetLevel;
+                IsFirstWithdrawal = false;
+                LevelStageStartBigLevel = completedTargetBigLevel;
+                LevelStageStartActualLevel = _playerLevel;
+                Stage = WithdrawStage.LevelRequirement;
+                RealSecondsAccumulated = 0;
+                RemainingIdentityAmount = IdentityTarget;
+                CompletedCycles++;
+                PendingNativeStage = 0;
+                RaiseStageChanged(from);
+                return true;
+            }
+
+            Stage = (WithdrawStage)stage;
+            PendingNativeStage = 0;
+            if (Stage == WithdrawStage.Eligibility)
+            {
+                RealSecondsAccumulated = 0;
+            }
+            else
+            {
+                RemainingIdentityAmount = IdentityTarget;
+            }
+
+            RaiseStageChanged(from);
+            return true;
+        }
+
+        // ---- 阶段四: 本地旧审核接口（原生模式下主流程不调用，保留给兼容/单测） ----
 
         /// <summary>
         /// 提交提现: 历史新增一条提取中记录，主线立即从升级要求重新开始（下一轮用表2），
@@ -481,11 +546,15 @@ namespace JuiceZuneloCash.Core.Withdraw
             double realSecondsAccumulated,
             double remainingIdentityAmount,
             WithdrawMethod method,
-            IEnumerable<ReviewEntry> history)
+            IEnumerable<ReviewEntry> history,
+            int completedCycles = 0)
         {
-            Stage = stage;
+            Stage = stage >= WithdrawStage.LevelRequirement && stage <= WithdrawStage.IdentityVerification ? stage : WithdrawStage.LevelRequirement;
             IsFirstWithdrawal = isFirstWithdrawal;
             CompletedWithdrawals = completedWithdrawals;
+            CompletedCycles = completedCycles;
+            PendingNativeStage = 0;
+            _pendingNativeCycle = completedCycles;
             LevelStageStartActualLevel = levelStageStartActualLevel > 0 ? levelStageStartActualLevel : 1;
             LevelStageStartBigLevel = levelStageStartBigLevel > 0 ? levelStageStartBigLevel : 1;
             RealSecondsAccumulated = realSecondsAccumulated;

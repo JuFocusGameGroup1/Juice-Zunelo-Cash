@@ -31,7 +31,9 @@ namespace JuiceZuneloCash.Presentation
                 BadgeLevelText = display.Level.ToString(),
                 BadgeTargetText = display.TargetLevel.ToString(),
                 IsFirstBigLevel = display.Level == 1,
-                LittleText = display.SubLevelIndex + "/" + display.SubLevelCount,
+                IsTargetBigLevel = display.Level >= display.TargetLevel,
+                LittleText = FormatLittleProgress(display),
+                ShowLittleProgress = display.SubLevelCount > 1,
                 ActualPlayerLevel = display.ActualPlayerLevel,
                 MergesToNextLevel = display.MergesToNextLevel,
                 BubbleState = bubble,
@@ -60,6 +62,14 @@ namespace JuiceZuneloCash.Presentation
             }
 
             return state;
+        }
+
+        /// <summary>对齐解环小关进度：仅 stepCount > 1 时显示，步数从 1 起（1/N..N/N），不显示 0/1。</summary>
+        public static string FormatLittleProgress(in LevelDisplayInfo display)
+        {
+            int count = display.SubLevelCount;
+            int step = display.SubLevelIndex >= count ? count : display.SubLevelIndex + 1;
+            return step + "/" + count;
         }
     }
 }

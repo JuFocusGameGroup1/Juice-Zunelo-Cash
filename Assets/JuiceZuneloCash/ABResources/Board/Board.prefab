@@ -251,13 +251,13 @@ MonoBehaviour:
     BombSpeedScale: 0.86
     BombLandingBounce: 0.05
     BombLingerSeconds: 1.2
-    BombFuseSeconds: 2
-    BombRangeLeadSeconds: 1.1
+    BombFuseSeconds: 1.5
+    BombRangeLeadSeconds: 0.8
     BombBoomLeadSeconds: 0.5
     BombStrikeClearOnTouch: 0
-    BombExplosionRadius: 0.7
+    BombExplosionRadius: 1.1
     BombRangeAspect: 0.6
-    BombBlastForce: 4.5
+    BombBlastForce: 8
     ReviveRemovalStagger: 0.06
   _cupPrefab: {fileID: 3513177438872919537, guid: 92e352078ee54420294556cd5719905f, type: 3}
   _vfx: {fileID: 6063088190444779585}

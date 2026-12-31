@@ -95,53 +95,9 @@ namespace JuiceZuneloCash.Core.Withdraw
             }
         }
 
-        /// <summary>
-        /// 主界面 Bubble (剩余进度提示, doc 第9节 关卡界面-提现-剩余进度提示):
-        /// 升级要求时显示换算后的当前/目标大等级、小进度与剩余大等级数; 获取资格时显示剩余时长 + to withdraw all;
-        /// 身份验证时显示剩余金额 + left to withdraw all; 当前阶段条件达成时统一显示 Withdraw Now;
-        /// 进入提取审核 (Review) 后隐藏 Bubble。
-        /// </summary>
-        public static BubbleState GetBubbleState(WithdrawController withdraw, in LevelDisplayInfo display)
-        {
-            switch (withdraw.Stage)
-            {
-                case WithdrawStage.LevelRequirement:
-                    if (withdraw.IsLevelRequirementMet)
-                    {
-                        return new BubbleState(true, WithdrawNow, string.Empty);
-                    }
-
-                    return new BubbleState(
-                        true,
-                        string.Format(CultureInfo.InvariantCulture, "Lv {0}/{1} · Sub-level {2}/{3}", display.Level, display.TargetLevel, display.SubLevelIndex, display.SubLevelCount),
-                        Plural(display.LevelsLeft, "level") + " left");
-
-                case WithdrawStage.Eligibility:
-                    if (withdraw.IsEligibilityMet)
-                    {
-                        return new BubbleState(true, WithdrawNow, string.Empty);
-                    }
-
-                    int minutes = (int)Math.Ceiling(withdraw.DisplayMinutesRemaining);
-                    return new BubbleState(
-                        true,
-                        string.Format(CultureInfo.InvariantCulture, minutes == 1 ? "{0} minute to" : "{0} minutes to", minutes),
-                        "withdraw all");
-
-                case WithdrawStage.IdentityVerification:
-                    if (withdraw.IsIdentityMet)
-                    {
-                        return new BubbleState(true, WithdrawNow, string.Empty);
-                    }
-
-                    return new BubbleState(true, FormatCash(withdraw.RemainingIdentityAmount) + " left to", "withdraw all");
-
-                default:
-                    return new BubbleState(false, string.Empty, string.Empty);
-            }
-        }
-
         public const string LevelStartHintTail = "left to withdraw all instantly";
+
+        public const string ReviewHint = "Your withdrawal is being processed...";
 
         /// <summary>当前提现阶段的目标是否已达成（对齐 Casual LevelStartNode 的 CanWithdraw）。</summary>
         public static bool IsLevelStartHintReady(WithdrawController withdraw)
@@ -150,17 +106,18 @@ namespace JuiceZuneloCash.Core.Withdraw
             {
                 case WithdrawStage.LevelRequirement: return withdraw.IsLevelRequirementMet;
                 case WithdrawStage.Eligibility: return withdraw.IsEligibilityMet;
-                default: return withdraw.IsIdentityMet;
+                case WithdrawStage.IdentityVerification: return withdraw.IsIdentityMet;
+                default: return false;
             }
         }
 
         /// <summary>
         /// 关卡开始提示的目标数值行（对齐 Casual LevelStartNode.remainingLabel）:
-        /// 等级阶段 "Level {n}"、时长阶段 "{m} minutes"、身份金额阶段剩余金额；目标已达成时为空串。
+        /// 等级阶段 "Level {剩余大等级数}"、时长阶段 "{m} minutes"、身份金额阶段剩余金额；目标已达成时为空串。
         /// </summary>
         public static string GetLevelStartHintTarget(WithdrawController withdraw, in LevelDisplayInfo display)
         {
-            if (IsLevelStartHintReady(withdraw))
+            if (IsLevelStartHintReady(withdraw) || withdraw.Stage == WithdrawStage.Review)
             {
                 return string.Empty;
             }
@@ -168,12 +125,7 @@ namespace JuiceZuneloCash.Core.Withdraw
             switch (withdraw.Stage)
             {
                 case WithdrawStage.LevelRequirement:
-                    // 对齐 Casual TargetMainLevel - Max(cycleStartMainLevel, MainLevel - 1)；
-                    // JZC 表2 的 display.Level 起点为 LevelStageStartBigLevel（比 Casual 的 MainLevel 小 1）。
-                    int remainingBig = withdraw.IsFirstWithdrawal
-                        ? display.TargetLevel - (display.Level - 1)
-                        : display.TargetLevel - display.Level;
-                    return string.Format(CultureInfo.InvariantCulture, "Level {0}", Math.Max(0, remainingBig));
+                    return string.Format(CultureInfo.InvariantCulture, "Level {0}", Math.Max(0, display.LevelsLeft));
 
                 case WithdrawStage.Eligibility:
                     int minutes = (int)Math.Ceiling(Math.Max(0, withdraw.DisplayMinutesRemaining - 1e-6));
@@ -190,6 +142,11 @@ namespace JuiceZuneloCash.Core.Withdraw
         /// </summary>
         public static string GetLevelStartHint(WithdrawController withdraw, in LevelDisplayInfo display)
         {
+            if (withdraw.Stage == WithdrawStage.Review)
+            {
+                return ReviewHint;
+            }
+
             return IsLevelStartHintReady(withdraw)
                 ? LevelComplete
                 : GetLevelStartHintTarget(withdraw, display) + " " + LevelStartHintTail;
@@ -220,9 +177,5 @@ namespace JuiceZuneloCash.Core.Withdraw
             return amount.ToString(format, CultureInfo.InvariantCulture);
         }
 
-        private static string Plural(int count, string noun)
-        {
-            return count + " " + (count == 1 ? noun : noun + "s");
-        }
     }
 }

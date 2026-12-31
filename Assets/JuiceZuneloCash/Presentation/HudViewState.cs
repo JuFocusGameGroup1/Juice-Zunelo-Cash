@@ -50,7 +50,9 @@ namespace JuiceZuneloCash.Presentation
         public string BadgeLevelText;
         public string BadgeTargetText;
         public bool IsFirstBigLevel;
+        public bool IsTargetBigLevel;
         public string LittleText;
+        public bool ShowLittleProgress;
         public int ActualPlayerLevel;
         public int MergesToNextLevel;
 

@@ -239,10 +239,10 @@ namespace JuiceZuneloCash.Runtime.Board
         public float BombLingerSeconds = 1.2f;
         [Min(0.05f)]
         [Tooltip("炸弹固定引信秒数，从发射瞬间开始计时，不依赖碰撞，到点必爆。")]
-        public float BombFuseSeconds = 2f;
+        public float BombFuseSeconds = 1.5f;
         [Min(0f)]
         [Tooltip("引爆前多少秒渐显白色范围圈。设为 0 可隐藏范围提示。")]
-        public float BombRangeLeadSeconds = 1.1f;
+        public float BombRangeLeadSeconds = 0.8f;
         [Min(0f)]
         [Tooltip("引爆前弹体轻微蓄力的时长，不影响范围圈。")]
         public float BombBoomLeadSeconds = 0.5f;
@@ -250,13 +250,13 @@ namespace JuiceZuneloCash.Runtime.Board
         public bool BombStrikeClearOnTouch = false;
         [Min(0.05f)]
         [Tooltip("范围圈与实际爆炸共用的横向半径（世界单位）。")]
-        public float BombExplosionRadius = 0.70f;
+        public float BombExplosionRadius = 1.10f;
         [Range(0.25f, 1f)]
         [Tooltip("桌面透视下范围圈的高宽比，纵向清除判定同步变化。")]
         public float BombRangeAspect = 0.60f;
         [Min(0f)]
         [Tooltip("爆炸外圈（2 倍半径内）对未清除杯子的径向推离速度冲量基准。")]
-        public float BombBlastForce = 4.5f;
+        public float BombBlastForce = 8f;
         public float ReviveRemovalStagger = 0.06f;
 
         private static TierEllipseScale[] CreateDefaultTierScales()

@@ -71,10 +71,10 @@ namespace JuiceZuneloCash.Tests
             Assert.IsNotNull(nested.Vfx);
             Assert.IsNotNull(nested.Vfx.FuseGlowPrefab);
             Assert.IsNotNull(nested.Vfx.BombSplashPrefab);
-            Assert.AreEqual(0.70f, nested.Settings.BombExplosionRadius);
+            Assert.AreEqual(1.1f, nested.Settings.BombExplosionRadius);
             Assert.AreEqual(0.60f, nested.Settings.BombRangeAspect);
-            Assert.AreEqual(2f, nested.Settings.BombFuseSeconds);
-            Assert.AreEqual(1.1f, nested.Settings.BombRangeLeadSeconds);
+            Assert.AreEqual(1.5f, nested.Settings.BombFuseSeconds);
+            Assert.AreEqual(0.8f, nested.Settings.BombRangeLeadSeconds);
             Assert.IsNotNull(Resources.Load<AudioClip>("BombPop"));
         }
 

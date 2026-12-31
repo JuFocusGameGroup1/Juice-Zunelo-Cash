@@ -1,8 +1,11 @@
+using System;
+using JuiceZuneloCash.Core.Analytics;
 using JuiceZuneloCash.Core.Configuration;
 using JuiceZuneloCash.Core.Random;
 using JuiceZuneloCash.Core.Save;
 using JuiceZuneloCash.Core.Services;
 using JuiceZuneloCash.Core.Session;
+using JuiceZuneloCash.Core.Withdraw;
 using JuiceZuneloCash.Runtime.Art;
 using JuiceZuneloCash.Runtime.Board;
 using JuiceZuneloCash.Runtime.Services;
@@ -25,12 +28,15 @@ namespace JuiceZuneloCash.Runtime.Bootstrap
         [SerializeField] private GameUI _ui;
         [SerializeField] private GameArt _art;
         [SerializeField] private float _autosaveSeconds = 5f;
+        [SerializeField] private string _androidAnalyticsClass = "";
+        [SerializeField] private string _androidAnalyticsMethod = "";
 
         private GameConfig _config;
         private DebugClock _clock;
         private MockAdService _ads;
         private PlayerPrefsSaveRepository _repository;
-        private DebugLogAnalytics _analytics;
+        private JuiceAnalytics _analytics;
+        private UnityJuiceAnalytics _analyticsLifecycle;
         private Camera _camera;
         private float _autosaveTimer;
         private float _lastAspect = -1f;
@@ -50,6 +56,8 @@ namespace JuiceZuneloCash.Runtime.Bootstrap
         public Camera Camera => _camera;
 
         public IAnalytics Analytics => _analytics;
+
+        public JuiceAnalytics JuiceAnalytics => _analytics;
 
         public ISaveRepository Repository => _repository;
 
@@ -82,11 +90,106 @@ namespace JuiceZuneloCash.Runtime.Bootstrap
             _clock = new DebugClock(new SystemClock());
             _ads = new MockAdService();
             _repository = new PlayerPrefsSaveRepository();
-            _analytics = new DebugLogAnalytics();
+            IAnalyticsTransport transport = !string.IsNullOrEmpty(_androidAnalyticsClass) && !string.IsNullOrEmpty(_androidAnalyticsMethod)
+                ? new AndroidBuryPointTransport(_androidAnalyticsClass, _androidAnalyticsMethod)
+                : (IAnalyticsTransport)new DebugAnalyticsTransport();
+            _analytics = new JuiceAnalytics(
+                transport,
+                fakeMoneyProvider: () => Session != null ? Session.Wallet.Balance : 0d,
+                withdrawMethodProvider: () => Session != null ? Session.Withdraw.Method.MethodType : "",
+                levelInfoProvider: () =>
+                {
+                    if (Session == null)
+                    {
+                        return null;
+                    }
+
+                    LevelDisplayInfo display = Session.GetLevelDisplay();
+                    return new Newtonsoft.Json.Linq.JObject
+                    {
+                        ["level_id"] = display.Level,
+                        ["actual_level"] = Session.Levels.Level,
+                        ["merge_count"] = Session.Levels.MergeCount,
+                        ["target_level"] = display.TargetLevel,
+                    };
+                });
+            AnalyticsHub.Current = _analytics;
 
             _camera = SetupCamera();
             EnsureEventSystem();
             StartSession(false);
+            _analyticsLifecycle = gameObject.AddComponent<UnityJuiceAnalytics>();
+            _analyticsLifecycle.Initialize(this);
+            EnsureNativeWithdrawBridge();
+        }
+
+        private bool _bridgeEventsSubscribed;
+
+        private void EnsureNativeWithdrawBridge()
+        {
+            GameObject bridgeGo = GameObject.Find(NativeWithdrawBridge.UnitySendMessageObjectName);
+            if (bridgeGo == null)
+            {
+                bridgeGo = new GameObject(NativeWithdrawBridge.UnitySendMessageObjectName);
+            }
+
+            if (bridgeGo.GetComponent<AndroidToUnity>() == null)
+            {
+                bridgeGo.AddComponent<AndroidToUnity>();
+            }
+
+            if (_bridgeEventsSubscribed) return;
+            NativeWithdrawBridge.BalanceFromNative += OnBridgeBalanceFromNative;
+            NativeWithdrawBridge.WithdrawalStateChanged += OnBridgeWithdrawalStateChanged;
+            NativeWithdrawBridge.WithdrawalTimeRewarded += OnBridgeWithdrawalTimeRewarded;
+            NativeWithdrawBridge.WithdrawalAction += OnBridgeWithdrawalAction;
+            _bridgeEventsSubscribed = true;
+        }
+
+        private void OnBridgeBalanceFromNative(double usd, string rawPayload)
+        {
+            if (Session != null)
+            {
+                Session.ApplyNativeBalanceFromNative(usd);
+            }
+        }
+
+        private void OnBridgeWithdrawalStateChanged(int stage, int? completedCycles)
+        {
+            if (Session != null && Session.Withdraw.ConfirmNativeStage(stage, completedCycles))
+            {
+                Session.Save();
+            }
+        }
+
+        private void OnBridgeWithdrawalTimeRewarded()
+        {
+            if (Session != null && Session.ReduceEligibilityByAd() > 0d)
+            {
+                _ui?.OnNativeWithdrawTimeChanged();
+            }
+        }
+
+        private void OnBridgeWithdrawalAction(string action)
+        {
+            _ui?.OnNativeWithdrawAction(action);
+        }
+
+        private void OnDestroy()
+        {
+            if (_bridgeEventsSubscribed)
+            {
+                NativeWithdrawBridge.BalanceFromNative -= OnBridgeBalanceFromNative;
+                NativeWithdrawBridge.WithdrawalStateChanged -= OnBridgeWithdrawalStateChanged;
+                NativeWithdrawBridge.WithdrawalTimeRewarded -= OnBridgeWithdrawalTimeRewarded;
+                NativeWithdrawBridge.WithdrawalAction -= OnBridgeWithdrawalAction;
+                _bridgeEventsSubscribed = false;
+            }
+
+            if (ReferenceEquals(AnalyticsHub.Current, _analytics))
+            {
+                AnalyticsHub.Current = null;
+            }
         }
 
         /// <summary>Starts over from the stored save, or from scratch when <paramref name="ignoreSave"/> is set.</summary>

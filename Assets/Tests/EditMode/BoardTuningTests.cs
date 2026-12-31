@@ -413,23 +413,23 @@ namespace JuiceZuneloCash.Tests
             m_Board.ArmBomb();
             m_Board.Launch();
             BombBehaviour bomb = FindActiveBomb();
-            Assert.AreEqual(2f, bomb.Fuse.FuseSeconds);
+            Assert.AreEqual(1.5f, bomb.Fuse.FuseSeconds);
             Assert.IsNotNull(bomb.transform.Find("Shadow").GetComponent<SpriteRenderer>().sprite);
             Assert.Greater(bomb.transform.Find("Visual").GetComponent<SpriteRenderer>().sortingOrder,
                 CupLayerManager.MinShadowSortingOrder);
-            bomb.TickFuse(0.85f);
+            bomb.TickFuse(0.6f);
             Assert.IsFalse(bomb.RangeRenderer.enabled);
             m_Board.SetPaused(true);
             bomb.TickFuse(3f);
-            Assert.AreEqual(0.85f, bomb.Fuse.Elapsed);
+            Assert.AreEqual(0.6f, bomb.Fuse.Elapsed);
             m_Board.SetPaused(false);
-            bomb.TickFuse(0.12f);
+            bomb.TickFuse(0.15f);
             Assert.IsTrue(bomb.RangeRenderer.enabled);
             Assert.That(bomb.RangeRenderer.color.a, Is.InRange(0.01f, 0.99f));
-            bomb.TickFuse(1f);
+            bomb.TickFuse(0.6f);
             Assert.AreEqual(Color.white, bomb.RangeRenderer.color);
             Assert.AreEqual(1, m_Board.AliveBombCount);
-            bomb.TickFuse(0.05f);
+            bomb.TickFuse(0.2f);
             Assert.AreEqual(0, m_Board.AliveBombCount);
             Assert.IsFalse(m_Board.transform.Find("Table/Explosion").GetComponent<SpriteRenderer>().enabled,
                 "the warning ring must not replay after detonation");

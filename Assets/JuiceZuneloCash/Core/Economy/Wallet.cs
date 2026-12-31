@@ -67,6 +67,22 @@ namespace JuiceZuneloCash.Core.Economy
             Changed?.Invoke();
         }
 
+        /// <summary>
+        /// 原生提现层回传最新余额时直接覆盖（对齐 Casual TxSuccessCallBack：覆盖余额而非自己加减）。
+        /// 原生层接管审核锁定后本地不再保留锁定金额，因此 Extracting 清零、Available 与 Balance 一致。
+        /// </summary>
+        public void OverwriteFromNative(double balance)
+        {
+            if (double.IsNaN(balance) || double.IsInfinity(balance))
+            {
+                return;
+            }
+
+            Balance = Round(Math.Max(0d, balance));
+            Extracting = 0d;
+            Changed?.Invoke();
+        }
+
         public void SetState(double balance, double extracting, double lifetimeEarned)
         {
             Balance = balance;

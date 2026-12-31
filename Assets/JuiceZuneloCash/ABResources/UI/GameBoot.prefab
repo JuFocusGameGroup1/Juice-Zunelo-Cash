@@ -462,18 +462,6 @@ PrefabInstance:
       propertyPath: m_LocalEulerAnglesHint.z
       value: 0
       objectReference: {fileID: 0}
-    - target: {fileID: 836307713648921955, guid: aa3c392b73883461689568fae9891884, type: 3}
-      propertyPath: m_IsActive
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: 3157862105816236773, guid: aa3c392b73883461689568fae9891884, type: 3}
-      propertyPath: m_IsActive
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: 3169802680527226367, guid: aa3c392b73883461689568fae9891884, type: 3}
-      propertyPath: m_AnchoredPosition.y
-      value: -19.840027
-      objectReference: {fileID: 0}
     - target: {fileID: 4167907653037482407, guid: aa3c392b73883461689568fae9891884, type: 3}
       propertyPath: m_Name
       value: WithdrawScreen

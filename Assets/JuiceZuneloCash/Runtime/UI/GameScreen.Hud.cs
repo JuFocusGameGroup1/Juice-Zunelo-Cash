@@ -15,21 +15,18 @@ namespace JuiceZuneloCash.Runtime.UI
                 return;
             }
 
-            if (_cashText != null) _cashText.text = state.CashText;
+            if (_cashText != null && !CashLabelLocked) _cashText.text = state.CashText;
             if (_withdrawText != null) _withdrawText.text = state.WithdrawButtonText;
             if (_withdrawDot != null) _withdrawDot.enabled = state.ShowWithdrawDot;
 
             if (_levelFill != null) _levelFill.fillAmount = state.LevelBarFill;
             if (_levelText != null) _levelText.text = state.LevelText;
-            ApplyLevelBoardRule(state.IsFirstBigLevel, state.BadgeLevelText);
+            ApplyLevelBoardRule(state.IsFirstBigLevel, state.IsTargetBigLevel, state.BadgeLevelText);
             if (_levelTargetText != null && _levelTargetText.Length > 1 && _levelTargetText[1] != null)
             {
                 _levelTargetText[1].text = state.BadgeTargetText;
             }
-            if (_littleText != null)
-            {
-                _littleText.text = state.LittleText;
-            }
+            ApplyLittleProgress(state.LittleText, state.ShowLittleProgress, state.IsTargetBigLevel);
 
             ApplyChainSnapshot(state.Chain);
             ApplyItemsSnapshot(state.Items);
@@ -44,12 +41,15 @@ namespace JuiceZuneloCash.Runtime.UI
 
         private GameObject _startLv1Badge;
         private bool _startLv1BadgeBuilt;
+        private Image _levelBadgeImage;
+        private Sprite _levelBadgeDefaultSprite;
+        private bool _levelBadgeDefaultPreserveAspect;
 
         /// <summary>
         /// 第一级（Lv1）时 StarCoin 隐藏，在 StarCoin 位置显示 Lv1 徽章副本，原 LevelBadge 显示 Lv2；
-        /// 第二级起恢复 StarCoin 显示并隐藏副本，LevelBadge 按原映射等级显示。
+        /// 中间级恢复 StarCoin 并显示当前大等级；到达目标大等级（表1第8关）时中间 LevelBadge 也显示为 StarCoin 图标。
         /// </summary>
-        private void ApplyLevelBoardRule(bool isFirstLevel, string normalBadgeText)
+        private void ApplyLevelBoardRule(bool isFirstLevel, bool isTargetBigLevel, string normalBadgeText)
         {
             Transform starCoinNode = transform.Find("LevelBoard/StarCoin");
             Transform levelBadgeNode = transform.Find("LevelBoard/LevelBadge");
@@ -69,13 +69,48 @@ namespace JuiceZuneloCash.Runtime.UI
             }
             if (_startLv1Badge != null)
             {
-                _startLv1Badge.SetActive(isFirstLevel);
+                _startLv1Badge.SetActive(isFirstLevel && !isTargetBigLevel);
             }
 
-            Text numText = _levelBadgeText != null && _levelBadgeText.Length > 1 ? _levelBadgeText[1] : null;
-            if (numText != null)
+            if (_levelBadgeImage == null)
             {
-                numText.text = isFirstLevel ? "2" : normalBadgeText;
+                _levelBadgeImage = levelBadgeNode.GetComponent<Image>();
+                if (_levelBadgeImage != null)
+                {
+                    _levelBadgeDefaultSprite = _levelBadgeImage.sprite;
+                    _levelBadgeDefaultPreserveAspect = _levelBadgeImage.preserveAspect;
+                }
+            }
+
+            Text labelText = _levelBadgeText != null && _levelBadgeText.Length > 0 ? _levelBadgeText[0] : null;
+            Text numText = _levelBadgeText != null && _levelBadgeText.Length > 1 ? _levelBadgeText[1] : null;
+
+            if (isTargetBigLevel)
+            {
+                Image starImage = starCoinNode != null ? starCoinNode.GetComponent<Image>() : null;
+                if (_levelBadgeImage != null && starImage != null && starImage.sprite != null)
+                {
+                    _levelBadgeImage.sprite = starImage.sprite;
+                    _levelBadgeImage.preserveAspect = true;
+                }
+
+                if (labelText != null) labelText.gameObject.SetActive(false);
+                if (numText != null) numText.gameObject.SetActive(false);
+            }
+            else
+            {
+                if (_levelBadgeImage != null && _levelBadgeDefaultSprite != null)
+                {
+                    _levelBadgeImage.sprite = _levelBadgeDefaultSprite;
+                    _levelBadgeImage.preserveAspect = _levelBadgeDefaultPreserveAspect;
+                }
+
+                if (labelText != null) labelText.gameObject.SetActive(true);
+                if (numText != null)
+                {
+                    numText.gameObject.SetActive(true);
+                    numText.text = isFirstLevel ? "2" : normalBadgeText;
+                }
             }
         }
 
@@ -97,7 +132,7 @@ namespace JuiceZuneloCash.Runtime.UI
             if (littleText != null) littleText.gameObject.SetActive(false);
             foreach (Transform child in cloneRt)
             {
-                if (child.name.StartsWith("Image") && child.GetComponent<Image>() != null)
+                if ((child.name.StartsWith("Image") || child.name.StartsWith("LittleText")) && child.GetComponent<Image>() != null)
                 {
                     child.gameObject.SetActive(false);
                 }

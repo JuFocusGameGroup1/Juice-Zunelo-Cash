@@ -103,10 +103,25 @@ namespace JuiceZuneloCash.Runtime.UI
             else DestroyImmediate(go);
         }
 
+        private bool _suppressedForTargeting;
+
+        public void SetSuppressedForTargeting(bool suppressed)
+        {
+            _suppressedForTargeting = suppressed;
+            if (_toggle != null)
+            {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                _toggle.gameObject.SetActive(!suppressed);
+#else
+                _toggle.gameObject.SetActive(false);
+#endif
+            }
+        }
+
         private void ConfigureDebugToggleVisible()
         {
             if (_toggle == null) return;
-            _toggle.gameObject.SetActive(true);
+            _toggle.gameObject.SetActive(!_suppressedForTargeting);
 
             RectTransform rect = _toggle.transform as RectTransform;
             if (rect != null)

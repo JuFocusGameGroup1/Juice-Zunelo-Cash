@@ -20,6 +20,9 @@ namespace JuiceZuneloCash.Runtime.UI
 
         public const float CloseSeconds = 0.1f;
 
+        /// <summary>实际关闭动画时长，默认与 CloseSeconds 一致；子类可覆写调整。</summary>
+        protected virtual float CloseDurationSeconds => CloseSeconds;
+
         private const float OpenScale = 0.85f;
         private const float CloseScale = 0.9f;
 
@@ -248,7 +251,7 @@ namespace JuiceZuneloCash.Runtime.UI
             float progress;
             do
             {
-                progress = Mathf.Clamp01((Time.unscaledTime - start) / CloseSeconds);
+                progress = Mathf.Clamp01((Time.unscaledTime - start) / CloseDurationSeconds);
                 group.alpha = Mathf.LerpUnclamped(alpha, 0f, progress);
                 if (frame != null)
                 {

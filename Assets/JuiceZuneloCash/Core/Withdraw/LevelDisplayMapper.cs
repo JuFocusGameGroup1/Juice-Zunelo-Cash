@@ -80,7 +80,8 @@ namespace JuiceZuneloCash.Core.Withdraw
                     SubLevelFill = met ? 1 : levelProgress,
                     MergesToNextLevel = mergesToNext,
                     TargetLevel = withdraw.TargetLevel,
-                    LevelsLeft = met ? 0 : Math.Max(0, withdraw.TargetLevel - bigLevel),
+                    // 对齐 Casual：当前所在大等级尚未走完不计入已完成，已完成档数为 bigLevel - 1（剩余含当前档本身）。
+                    LevelsLeft = met ? 0 : Math.Max(0, withdraw.TargetLevel - Math.Max(0, bigLevel - 1)),
                     SubLevelCount = subCount,
                     SubLevelIndex = subIndex,
                     ActualLevel = s,

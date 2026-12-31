@@ -63,7 +63,12 @@ namespace JuiceZuneloCash.Tests
             Assert.AreEqual(0.6f, state.LevelBarFill, 1e-6f, "LevelBar 进度条走实际等级到下一级的进度");
             Assert.AreEqual("5", state.BadgeLevelText, "LevelBadge 遵从 8.1 显示表1换算后的大等级");
             Assert.AreEqual("8", state.BadgeTargetText);
-            Assert.AreEqual("1/2", state.LittleText, "LittleText 显示当前大等级内的小进度 n/m (实际6级→小进度1/2)");
+            Assert.AreEqual("2/2", state.LittleText, "LittleText 对齐解环当前小关步数 (已完成1/2 → 当前第2关 2/2)");
+            Assert.IsTrue(state.ShowLittleProgress);
+
+            var fresh = TestSessions.Create();
+            JuiceZuneloCash.Presentation.HudViewState init = JuiceZuneloCash.Presentation.HudSnapshotMapper.Map(fresh);
+            Assert.IsFalse(init.ShowLittleProgress, "小等级要求为 1 时不显示 LittleText 气泡");
         }
 
         [Test]
@@ -75,7 +80,7 @@ namespace JuiceZuneloCash.Tests
             Assert.AreEqual(1, d1.SubLevelCount);
             Assert.AreEqual(8, d1.TargetLevel);
             Assert.AreEqual(30, d1.TargetActualLevel, 1e-9);
-            Assert.AreEqual(7, d1.LevelsLeft);
+            Assert.AreEqual(8, d1.LevelsLeft);
             Assert.IsFalse(d1.IsTargetReached);
 
             LevelDisplayInfo d5 = DisplayFirst(5, out _);
@@ -117,7 +122,7 @@ namespace JuiceZuneloCash.Tests
             LevelDisplayInfo at29 = DisplayFirst(29, out _);
             Assert.AreEqual(8, at29.Level, "表1最后一档显示大等级封顶在 8，不滑落也不乱跳");
             Assert.IsFalse(at29.IsTargetReached);
-            Assert.AreEqual(0, at29.LevelsLeft);
+            Assert.AreEqual(1, at29.LevelsLeft);
 
             LevelDisplayInfo at30 = DisplayFirst(30, out _);
             Assert.AreEqual(8, at30.Level);
@@ -270,7 +275,7 @@ namespace JuiceZuneloCash.Tests
             Assert.IsFalse(WithdrawCopy.IsLevelStartHintReady(_withdraw));
             Assert.AreEqual("Level 4 left to withdraw all instantly", WithdrawCopy.GetLevelStartHint(_withdraw, level5));
             Assert.AreEqual("Level 2", WithdrawCopy.GetLevelStartHintTarget(_withdraw, DisplayForActual(11)));
-            Assert.AreEqual("Level 8", WithdrawCopy.GetLevelStartHintTarget(_withdraw, DisplayForActual(1)), "首个大等级显示完整目标 Level 8");
+            Assert.AreEqual("Level 8", WithdrawCopy.GetLevelStartHintTarget(_withdraw, DisplayForActual(1)), "Lv1 未走完任何大等级，显示全部 8 个未完成大等级");
 
             _withdraw.NotifyPlayerLevel(30);
             Assert.IsTrue(WithdrawCopy.IsLevelStartHintReady(_withdraw));
@@ -292,38 +297,34 @@ namespace JuiceZuneloCash.Tests
         }
 
         [Test]
-        public void ProgressBubbleFollowsStageCopyAndVisibility()
+        public void SubmitForReviewReturnsMainLineToNextCycleRequirement()
         {
-            var level = WithdrawCopy.GetBubbleState(_withdraw, DisplayForActual(6));
-            Assert.IsTrue(level.Visible);
-            Assert.AreEqual("Lv 5/8 · Sub-level 1/2", level.Line1);
-            Assert.AreEqual("3 levels left", level.Line2);
-
-            var levelDone = WithdrawCopy.GetBubbleState(_withdraw, DisplayForActual(30));
-            Assert.IsTrue(levelDone.Visible);
-            Assert.AreEqual("Withdraw Now", levelDone.Line1);
-            Assert.AreEqual(string.Empty, levelDone.Line2);
-
+            _withdraw.NotifyPlayerLevel(30);
             _withdraw.Advance();
-            _withdraw.AddPlaySeconds(2160);
-            var elig = WithdrawCopy.GetBubbleState(_withdraw, DisplayForActual(30));
-            Assert.IsTrue(elig.Visible);
-            Assert.AreEqual("24 minutes to", elig.Line1);
-            Assert.AreEqual("withdraw all", elig.Line2);
-
-            _withdraw.AddPlaySeconds(4680);
-            var eligDone = WithdrawCopy.GetBubbleState(_withdraw, DisplayForActual(30));
-            Assert.IsTrue(eligDone.Visible);
-            Assert.AreEqual("Withdraw Now", eligDone.Line1);
-
+            _withdraw.AddPlaySeconds(_withdraw.RequiredRealSeconds);
             _withdraw.Advance();
-            var id = WithdrawCopy.GetBubbleState(_withdraw, DisplayForActual(30));
-            Assert.AreEqual("$1,000 left to", id.Line1);
-            Assert.AreEqual("withdraw all", id.Line2);
-
             _withdraw.RegisterIdentityProgress(1000);
-            var idDone = WithdrawCopy.GetBubbleState(_withdraw, DisplayForActual(30));
-            Assert.AreEqual("Withdraw Now", idDone.Line1);
+            ReviewEntry entry = _withdraw.SubmitForReview(100);
+
+            Assert.IsNotNull(entry, "满足身份金额后提交审核成功");
+            Assert.AreEqual(WithdrawStage.LevelRequirement, _withdraw.Stage, "主线立即进入下一轮表2等级要求，7天审核独立倒计时");
+            Assert.IsFalse(WithdrawCopy.IsLevelStartHintReady(_withdraw));
+            Assert.IsFalse(string.IsNullOrEmpty(WithdrawCopy.GetLevelStartHintTarget(_withdraw, DisplayForActual(30))));
+        }
+
+        [Test]
+        public void ProgressBubbleOnlyShowsWithdrawNowWhenReady()
+        {
+            var session = TestSessions.Create();
+            var initial = JuiceZuneloCash.Presentation.HudSnapshotMapper.Map(session);
+            Assert.IsFalse(initial.BubbleState.Visible);
+            Assert.AreEqual(string.Empty, initial.BubbleState.Line1);
+
+            TestSessions.MergeUpTo(session, 1000);
+            var ready = JuiceZuneloCash.Presentation.HudSnapshotMapper.Map(session);
+            Assert.IsTrue(ready.BubbleState.Visible);
+            Assert.AreEqual("Withdraw Now", ready.BubbleState.Line1);
+            Assert.AreEqual(string.Empty, ready.BubbleState.Line2);
         }
 
         [Test]

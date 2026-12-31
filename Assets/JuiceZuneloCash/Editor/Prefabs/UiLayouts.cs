@@ -280,12 +280,18 @@ namespace JuiceZuneloCash.EditorTools
             RectTransform actions = UiBuilder.Group("Actions", root);
             UiBuilder.TxtIn("FormHint", actions, "Fill in your withdraw method to continue.", 16f, TextAnchor.MiddleCenter, UiKit.Paper, FontStyle.Bold, 70f, 494f, 400f, 30f)
                 .Outlined(UiKit.OutlineBrown, new Vector2(1f, -1f));
-            Button withdrawNow = UiBuilder.ButtonBg("WithdrawNow", actions, art.Get(GameArt.ButtonClaim), 119f, 520f, 302f, 80f);
-            UiBuilder.BtnLabel(withdrawNow, WithdrawCopy.WithdrawNow, 26f, 0f, 0f, 302f, 80f);
-            Button watchAd = UiBuilder.ButtonBg("WatchAd", actions, art.Get(GameArt.ButtonClaim), 119f, 520f, 302f, 80f);
-            UiBuilder.Pic("Icon", watchAd.transform, art.Get(GameArt.IconAd), 74f, 23f, 34f, 34f);
-            UiBuilder.TxtIn("Label", watchAd.transform, "Video  -0 min", 21f, TextAnchor.MiddleLeft, UiKit.Paper, FontStyle.Bold, 116f, 0f, 170f, 80f)
-                .Outlined(UiKit.OutlineBrown, BoldOutline);
+            Button withdrawNow = CommonBtn(actions, "WithdrawNow", GameButtonTexture.Claim, false, 119f, 520f);
+            CommonLabel(withdrawNow, WithdrawCopy.WithdrawNow, 26f, TextAnchor.MiddleCenter, UiKit.OutlineBrown);
+            Button watchAd = CommonBtn(actions, "WatchAd", GameButtonTexture.Claim, true, 119f, 520f);
+            Transform watchIcon = watchAd.transform.Find("Icon");
+            if (watchIcon != null)
+            {
+                RectTransform irt = (RectTransform)watchIcon;
+                irt.anchorMin = new Vector2(0f, 1f); irt.anchorMax = new Vector2(0f, 1f); irt.pivot = new Vector2(0f, 1f);
+                irt.anchoredPosition = new Vector2(74f, -23f); irt.sizeDelta = new Vector2(34f, 34f);
+            }
+            Text watchLabel = CommonLabel(watchAd, "Video  -0 min", 21f, TextAnchor.MiddleLeft, UiKit.OutlineBrown);
+            if (watchLabel != null) watchLabel.rectTransform.sizeDelta = new Vector2(170f, 80f);
 
             // 提现方式 form
             RectTransform form = UiBuilder.Group("MethodForm", root);
@@ -422,11 +428,11 @@ namespace JuiceZuneloCash.EditorTools
         {
             var popup = Popup<RestartPopup>("RestartPopup", art, GameArt.FramePropTall, 36.6f, 178.5f, 472f, 651f * 0.84f);
             RectTransform frame = popup.Frame;
-            PlateTitle(frame, "Restart ?", 61.5f, 11.3f, 370f, 52.5f, 15f);
+            PlateTitle(frame, "Restart?", 61.5f, 11.3f, 370f, 52.5f, 15f);
             UiBuilder.ButtonBg("Close", frame, art.Get(GameArt.ButtonClose), 416.4f, 50.5f, 47.6f, 47.6f);
             UiBuilder.Pic("Panel", frame, art.Get(GameArt.FramePlain), 39f, 132.5f);
             UiBuilder.Lines("Body", frame,
-                new[] { "Are you sure you want to restart ?", string.Empty, "All items on the table will be", "cleared and you'll lose your", "current score." },
+                new[] { "Are you sure you want to restart?", string.Empty, "All items on the table will be", "cleared and you'll lose your", "merge progress." },
                 Cap(12.5f), UiKit.Ink, FontStyle.Bold, 59f, 173.5f, 354f, 24.5f);
 
             Button yes = UiBuilder.ButtonBg("Yes", frame, art.Get(GameArt.ButtonSmall), 43f, 383f, 186f, 80f);
@@ -457,8 +463,8 @@ namespace JuiceZuneloCash.EditorTools
             LinkRow(frame, art, "Policy", "ic_policy", "Privacy Policy", 245f);
             LinkRow(frame, art, "Terms", "ic_term", "Terms of Use", 326f);
             LinkRow(frame, art, "ClearSave", "ic_setting", "Reset Progress", 407f);
-            Button ok = UiBuilder.ButtonBg("OK", frame, art.Get(GameArt.ButtonGreen), 86.5f, 498f, 302f, 80f);
-            UiBuilder.BtnLabel(ok, "Restart", Cap(16f), 0f, 0f, 302f, 80f);
+            Button ok = CommonBtn(frame, "OK", GameButtonTexture.Green, false, 86.5f, 498f);
+            CommonLabel(ok, "Restart", Cap(16f), TextAnchor.MiddleCenter, UiKit.OutlineBrown);
             popup.View.CollectReferences();
             return popup.Root.gameObject;
         }
@@ -474,8 +480,8 @@ namespace JuiceZuneloCash.EditorTools
             UiBuilder.Pic("Wifi", frame, art.Get(GameArt.NoConnection), 80f, 140f, 322f, 201f);
             UiBuilder.TxtIn("Body", frame, "Connection is unstable", Cap(16.5f), TextAnchor.MiddleCenter, UiKit.Ink, FontStyle.Bold, 28.5f, 382f, 420f, 48f);
 
-            Button tryAgain = UiBuilder.ButtonBg("TryAgain", frame, art.Get(GameArt.ButtonGreen), 87.5f, 465f, 302f, 80f);
-            UiBuilder.BtnLabel(tryAgain, "Try again", Cap(22f), 0f, 0f, 302f, 80f);
+            Button tryAgain = CommonBtn(frame, "TryAgain", GameButtonTexture.Green, false, 87.5f, 465f);
+            CommonLabel(tryAgain, "Try again", Cap(22f), TextAnchor.MiddleCenter, UiKit.OutlineBrown);
 
             var so = new UnityEditor.SerializedObject(popup.View);
             so.FindProperty("_closeOnBackdrop").boolValue = false;
@@ -532,7 +538,7 @@ namespace JuiceZuneloCash.EditorTools
             UiBuilder.Pic("Title", frame, art.Get(GameArt.BannerTitleTips), 55f, 147f);
             UiBuilder.TxtIn("TitleText", frame, "Earning Tips", Cap(20f), TextAnchor.MiddleCenter, UiKit.Ink, FontStyle.Bold, 75f, 170f, 393f, 82f);
 
-            // 星星 »»» Lv 99 »»» Lv 1000 → Level Up
+            // 星星 »»» Lv 5 »»» Lv 8 → Level Up
             RectTransform levelCard = UiBuilder.Pic("LevelCard", frame, art.Get(GameArt.FrameLevelUp), 54f, 300f).rectTransform;
             UiBuilder.Pic("StarCoin", levelCard, art.Get(GameArt.StarCoin), 38f, 56.2f, 56f, 57.6f);
             for (int i = 0; i < 3; i++)
@@ -542,9 +548,9 @@ namespace JuiceZuneloCash.EditorTools
             }
 
             RectTransform levelBadge = UiBuilder.Pic("LevelBadge", levelCard, art.Get(GameArt.LevelBadge), 172f, 53f, 61.25f, 66.5f).rectTransform;
-            UiBuilder.Lines("Text", levelBadge, new[] { "Lv", "99" }, Cap(13f), UiKit.Paper, FontStyle.Bold, 0f, 4.75f, 61.25f, 17.5f);
+            UiBuilder.Lines("Text", levelBadge, new[] { "Lv", "5" }, Cap(13f), UiKit.Paper, FontStyle.Bold, 0f, 4.75f, 61.25f, 17.5f);
             RectTransform levelTarget = UiBuilder.Pic("LevelTarget", levelCard, art.Get(GameArt.LevelTargetBadge), 318f, 26f, 68.25f, 94.5f).rectTransform;
-            UiBuilder.Lines("Text", levelTarget, new[] { "Lv", "1000" }, Cap(13f), UiKit.Paper, FontStyle.Bold, 0f, 44.25f, 68.25f, 17.5f);
+            UiBuilder.Lines("Text", levelTarget, new[] { "Lv", "8" }, Cap(13f), UiKit.Paper, FontStyle.Bold, 0f, 44.25f, 68.25f, 17.5f);
             CardLabel(levelCard, art, "Level Up");
 
             // ↓ (the mockup's blue arrow is not among the slices; the brown chevron stands in)
@@ -559,8 +565,8 @@ namespace JuiceZuneloCash.EditorTools
             UiBuilder.Pic("Money", moneyCard, art.Get("cash_pile"), 154f, 18f, 122f, 116.6f);
             CardLabel(moneyCard, art, "Withdraw all");
 
-            Button start = UiBuilder.ButtonBg("Start", frame, art.Get(GameArt.ButtonGreen), 119f, 826f, 302f, 80f);
-            UiBuilder.BtnLabel(start, "Start", Cap(16f), 0f, 0f, 302f, 80f);
+            Button start = CommonBtn(frame, "Start", GameButtonTexture.Green, false, 119f, 826f);
+            CommonLabel(start, "Start", Cap(16f), TextAnchor.MiddleCenter, UiKit.OutlineBrown);
             popup.View.CollectReferences();
             return popup.Root.gameObject;
         }
@@ -722,9 +728,64 @@ namespace JuiceZuneloCash.EditorTools
         /// <summary>btn_claim with the video icon left of a centred label (Claim All / Play On / Watch Video).</summary>
         private static void AdClaim(Transform frame, GameArt art, string name, float x, float y, string label)
         {
-            Button button = UiBuilder.ButtonBg(name, frame, art.Get(GameArt.ButtonClaim), x, y, 302f, 80f);
-            UiBuilder.Pic("Icon", button.transform, art.Get(GameArt.IconAd), 41f, 16.5f);
-            UiBuilder.BtnLabel(button, label, Cap(15f), 53f, 0f, 210f, 80f, UiKit.Paper, UiKit.OutlineGreen).BestFit(14, Cap(15f));
+            Button button = CommonBtn(frame, name, GameButtonTexture.Claim, true, x, y);
+            CommonLabel(button, label, Cap(15f), TextAnchor.MiddleCenter, UiKit.OutlineGreen).BestFit(14, Cap(15f));
+        }
+
+        private const string CommonButtonPrefabPath = "Assets/JuiceZuneloCash/ABResources/UI/Component/GameButton.prefab";
+
+        private static Button CommonBtn(Transform parent, string name, GameButtonTexture texture, bool hasRv, float x, float y)
+        {
+            GameButton template = UnityEditor.AssetDatabase.LoadAssetAtPath<GameButton>(CommonButtonPrefabPath);
+            GameObject go;
+            if (template != null)
+            {
+                go = (GameObject)UnityEditor.PrefabUtility.InstantiatePrefab(template);
+                go.transform.SetParent(parent, false);
+            }
+            else
+            {
+                go = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(Button));
+                go.transform.SetParent(parent, false);
+            }
+
+            go.name = name;
+            RectTransform rt = (RectTransform)go.transform;
+            rt.anchorMin = new Vector2(0f, 1f);
+            rt.anchorMax = new Vector2(0f, 1f);
+            rt.pivot = new Vector2(0f, 1f);
+            rt.anchoredPosition = new Vector2(x, -y);
+            rt.sizeDelta = new Vector2(302f, 80f);
+            rt.localScale = Vector3.one;
+
+            Button button = go.GetComponent<Button>();
+            button.targetGraphic = go.GetComponent<Image>();
+            GameButton gb = go.GetComponent<GameButton>();
+            if (gb == null) gb = go.AddComponent<GameButton>();
+            gb.Configure(texture, hasRv);
+            return button;
+        }
+
+        private static Text CommonLabel(Button button, string label, float size, TextAnchor align, Color outlineColor)
+        {
+            Transform node = button.transform.Find("Label");
+            Text text = node != null ? node.GetComponent<Text>() : null;
+            if (text == null) return UiBuilder.BtnLabel(button, label, size, 0f, 0f, 302f, 80f);
+
+            RectTransform rt = (RectTransform)text.transform;
+            rt.anchorMin = new Vector2(0.5f, 0.5f);
+            rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.anchoredPosition = Vector2.zero;
+            rt.sizeDelta = new Vector2(210f, 80f);
+            text.text = label;
+            text.fontSize = Mathf.RoundToInt(size);
+            text.alignment = align;
+            text.color = UiKit.Paper;
+            text.fontStyle = FontStyle.Bold;
+            text.horizontalOverflow = HorizontalWrapMode.Wrap;
+            text.Outlined(outlineColor, new Vector2(1.3f, -1.3f));
+            return text;
         }
 
         /// <summary>"Only Claim +$x": an underlined text link centred on the frame, with its click area.</summary>

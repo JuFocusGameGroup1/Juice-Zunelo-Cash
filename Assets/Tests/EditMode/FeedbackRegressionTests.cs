@@ -7,6 +7,7 @@ using JuiceZuneloCash.Runtime.Services;
 using JuiceZuneloCash.Runtime.UI;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEngine.UI;
 using UnityEngine;
 
 namespace JuiceZuneloCash.Tests
@@ -217,6 +218,78 @@ namespace JuiceZuneloCash.Tests
 
             settings.Bind(() => cfg, _ => { }, () => { }, () => { }, () => { }, () => { });
             Assert.IsTrue(row.gameObject.activeSelf, "row visible when clearSave callback is provided");
+        }
+
+        [Test]
+        public void SettingsRestartButtonLabelAndCallbackTriggerRestartConfirmStep()
+        {
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/JuiceZuneloCash/ABResources/UI/PopUp/SettingsPopup.prefab");
+            GameObject go = Object.Instantiate(prefab);
+            _cleanup.Add(go);
+            var settings = go.GetComponent<SettingsPopup>();
+            settings.CollectReferences();
+
+            SessionSettings cfg = new SessionSettings();
+            int restartCallbackCount = 0;
+            settings.Bind(() => cfg, _ => { }, () => { }, () => { }, restart: () => restartCallbackCount++);
+
+            Transform okNode = settings.transform.Find("Frame/OK");
+            Assert.IsNotNull(okNode);
+            Text label = okNode.Find("Label").GetComponent<Text>();
+            Assert.AreEqual("Restart", label.text, "设置页底部按钮显示 Restart");
+
+            OpenForTest(settings);
+            okNode.GetComponent<Button>().onClick.Invoke();
+            Assert.AreEqual(1, restartCallbackCount, "点击 Restart 触发二次确认回调（由上层打开 RestartPopup）");
+            Assert.IsFalse(settings.IsOpen, "点击 Restart 后先关闭设置页，不直接执行重开");
+        }
+
+        [Test]
+        public void RestartPopupOnlyYesRunsRestartAndBlocksDoubleClick()
+        {
+            int yesCount = 0;
+            RestartPopup yesPopup = MakeOpenRestartPopup(() => yesCount++);
+            Assert.AreEqual("Restart?", yesPopup.transform.Find("Frame/Title").GetComponent<Text>().text);
+            Assert.AreEqual("Are you sure you want to restart?", yesPopup.transform.Find("Frame/Panel/Body0").GetComponent<Text>().text);
+            StringAssert.Contains("merge progress", yesPopup.transform.Find("Frame/Panel/Body2").GetComponent<Text>().text);
+
+            Button yes = yesPopup.transform.Find("Frame/Yes").GetComponent<Button>();
+            yes.onClick.Invoke();
+            yes.onClick.Invoke(); // 连点第二次
+            Assert.AreEqual(1, yesCount, "只有 Yes 执行重开回调，且关闭后连点不会重复执行");
+            Assert.IsFalse(yesPopup.IsOpen);
+
+            int yesCountNo = 0;
+            RestartPopup noPopup = MakeOpenRestartPopup(() => yesCountNo++);
+            noPopup.transform.Find("Frame/No").GetComponent<Button>().onClick.Invoke();
+            Assert.AreEqual(0, yesCountNo, "No 只关闭不执行重开");
+            Assert.IsFalse(noPopup.IsOpen);
+
+            int yesCountClose = 0;
+            RestartPopup closePopup = MakeOpenRestartPopup(() => yesCountClose++);
+            closePopup.transform.Find("Frame/Close").GetComponent<Button>().onClick.Invoke();
+            Assert.AreEqual(0, yesCountClose, "右上角 × 只关闭不执行重开");
+            Assert.IsFalse(closePopup.IsOpen);
+        }
+
+        private RestartPopup MakeOpenRestartPopup(System.Action onYes)
+        {
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/JuiceZuneloCash/ABResources/UI/PopUp/RestartPopup.prefab");
+            GameObject go = Object.Instantiate(prefab);
+            _cleanup.Add(go);
+            var popup = go.GetComponent<RestartPopup>();
+            popup.CollectReferences();
+            OpenForTest(popup);
+            popup.Bind(onYes);
+            return popup;
+        }
+
+        private static void OpenForTest(PopupView popup)
+        {
+            typeof(PopupView).GetMethod("Show", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(popup, new object[] { null });
+            typeof(PopupView).GetField("_readyAt", BindingFlags.Instance | BindingFlags.NonPublic)
+                .SetValue(popup, 0f);
         }
     }
 }

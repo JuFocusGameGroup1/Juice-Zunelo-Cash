@@ -47,7 +47,20 @@ namespace JuiceZuneloCash.Core.Session
             // 提取失败: the locked cash goes back to the available balance.
             Withdraw.ReviewFailed += OnReviewFailed;
             Chain.TierUnlocked += tier => _analytics.Track(AnalyticsEvents.TierUnlock, "tier", tier);
+            Levels.LevelChanged += _ => SyncAnalyticsContext();
+            Withdraw.StageChanged += (_, __) => SyncAnalyticsContext();
         }
+
+        private void SyncAnalyticsContext()
+        {
+            if (_analytics is IAnalyticsUserContext userContext)
+            {
+                userContext.UserLevel = Levels.Level;
+                userContext.LevelId = GetLevelDisplay().Level;
+            }
+        }
+
+        public WithdrawAnalyticsState WithdrawAnalytics { get; private set; } = new WithdrawAnalyticsState();
 
         /// <summary>
         /// Builds a session from the stored save, or a fresh one when there is none (or
@@ -79,6 +92,7 @@ namespace JuiceZuneloCash.Core.Session
 
             session.Withdraw.NotifyPlayerLevel(session.Levels.Level);
             session.Dispenser.Refill(false);
+            session.SyncAnalyticsContext();
             session._analytics.Track(AnalyticsEvents.GameStart, "fresh", session.IsFresh, "stage", session.Withdraw.Stage.ToString());
             return session;
         }
@@ -165,6 +179,9 @@ namespace JuiceZuneloCash.Core.Session
             if (cashReward > 0)
             {
                 Wallet.Credit(cashReward);
+                _analytics.Track(AnalyticsEvents.GameBalanceAdd,
+                    "game_free_balance_num", cashReward, "game_free_balance_after", Wallet.Balance,
+                    "reason", "merge_cash", "sub_reason", "tier_" + rewardedTier);
             }
 
             IReadOnlyList<int> levelsGained = Levels.AddMerges(1);
@@ -174,6 +191,7 @@ namespace JuiceZuneloCash.Core.Session
                 Lucky.RegisterLevelUp();
                 Withdraw.NotifyPlayerLevel(Levels.Level);
             }
+            SyncAnalyticsContext();
 
             // 若与升级结算界面同时触发，先弹幸运加成弹窗，再弹升级结算界面.
             if (luckyTriggered)
@@ -217,7 +235,6 @@ namespace JuiceZuneloCash.Core.Session
             }
 
             Chain.Unlock(newTier);
-            _analytics.Track(AnalyticsEvents.ItemUse, "item", ItemType.Upgrade.ToString(), "tier", newTier);
             MarkDirty();
             UpgradedByItem?.Invoke(newTier);
             return true;
@@ -311,6 +328,9 @@ namespace JuiceZuneloCash.Core.Session
 
             double amount = Rewards.Round(watchAd ? reward.AdAmount : reward.NoAdAmount);
             Wallet.Credit(amount);
+            _analytics.Track(AnalyticsEvents.GameBalanceAdd,
+                "game_free_balance_num", amount, "game_free_balance_after", Wallet.Balance,
+                "reason", "level_reward", "sub_reason", reward.Kind == PendingRewardKind.LuckyBonus ? "lucky_bonus" : "level_up");
             double counted = Withdraw.RegisterIdentityProgress(amount);
 
             PendingQueueChanged?.Invoke();
@@ -349,7 +369,8 @@ namespace JuiceZuneloCash.Core.Session
         public void GrantItem(ItemType type)
         {
             Inventory.Add(type, Config.Items.RefillPerAd);
-            _analytics.Track(AnalyticsEvents.ItemRefill, "item", type.ToString(), "left", Inventory.GetCount(type));
+            _analytics.Track(AnalyticsEvents.ItemRefill,
+                "item", type.ToString(), "num", Config.Items.RefillPerAd, "left", Inventory.GetCount(type));
             Save();
         }
 
@@ -428,7 +449,8 @@ namespace JuiceZuneloCash.Core.Session
                     return false;
                 }
 
-                _analytics.Track(AnalyticsEvents.ReviewSubmit, "amount", amount, "round", entry.Round);
+                _analytics.Track(AnalyticsEvents.ReviewSubmit, "amount", amount, "round", entry.Round,
+                    "order_id", entry.Id, "bank_transfer", Withdraw.Method.MethodType);
                 Save();
                 return true;
             }
@@ -442,6 +464,26 @@ namespace JuiceZuneloCash.Core.Session
             _analytics.Track(AnalyticsEvents.WithdrawStageChange, "stage", Withdraw.Stage.ToString());
             Save();
             return true;
+        }
+
+        /// <summary>
+        /// 原生 Android 回传提走后的最新余额（美元）时直接覆盖本地余额（对齐 Casual TxSuccessCallBack）。
+        /// 返回本次减少的金额（正数表示发生了提现扣款，可用于埋点）。
+        /// </summary>
+        public double ApplyNativeBalanceFromNative(double nativeBalanceUsd)
+        {
+            double before = Wallet.Balance;
+            Wallet.OverwriteFromNative(nativeBalanceUsd);
+            double withdrawn = before - Wallet.Balance;
+            if (withdrawn > 1e-9)
+            {
+                _analytics.Track(AnalyticsEvents.GameBalanceUse,
+                    "game_free_balance_num", withdrawn, "game_free_balance_after", Wallet.Balance,
+                    "reason", "withdraw", "sub_reason", "withdraw_success");
+            }
+
+            Save();
+            return withdrawn;
         }
 
         /// <summary>提取界面按钮变更为看激励视频按钮: shortens the wait by 5 real minutes.</summary>
@@ -477,7 +519,8 @@ namespace JuiceZuneloCash.Core.Session
                 return false;
             }
 
-            _analytics.Track(AnalyticsEvents.ReviewResubmit, "amount", entry.Amount, "round", entry.Round);
+            _analytics.Track(AnalyticsEvents.ReviewResubmit, "amount", entry.Amount, "round", entry.Round,
+                "order_id", entry.Id, "bank_transfer", Withdraw.Method.MethodType);
             Save();
             return true;
         }
@@ -496,8 +539,11 @@ namespace JuiceZuneloCash.Core.Session
             }
 
             Wallet.ConfirmExtracted(entry.Amount);
+            _analytics.Track(AnalyticsEvents.GameBalanceUse,
+                "game_free_balance_num", entry.Amount, "game_free_balance_after", Wallet.Balance,
+                "reason", "withdraw", "sub_reason", "withdraw_success");
             Withdraw.NotifyPlayerLevel(Levels.Level);
-            _analytics.Track(AnalyticsEvents.ReviewSuccess, "amount", entry.Amount);
+            _analytics.Track(AnalyticsEvents.ReviewSuccess, "amount", entry.Amount, "order_id", entry.Id);
             Save();
             return true;
         }
@@ -506,7 +552,8 @@ namespace JuiceZuneloCash.Core.Session
         {
             _reviewFailures++;
             Wallet.Release(entry.Amount);
-            _analytics.Track(AnalyticsEvents.ReviewFailed, "amount", entry.Amount, "round", entry.Round);
+            _analytics.Track(AnalyticsEvents.ReviewFailed, "amount", entry.Amount, "round", entry.Round,
+                "order_id", entry.Id, "bank_transfer", Withdraw.Method.MethodType);
             Save();
         }
 
@@ -570,6 +617,8 @@ namespace JuiceZuneloCash.Core.Session
                 DispenserQueue = Dispenser.GetQueue(),
                 DispenserRecent = Dispenser.GetRecentTiers(),
                 WithdrawStage = (int)Withdraw.Stage,
+                WithdrawNativeModelVersion = 1,
+                CompletedWithdrawCycles = Withdraw.CompletedCycles,
                 IsFirstWithdrawal = Withdraw.IsFirstWithdrawal,
                 CompletedWithdrawals = Withdraw.CompletedWithdrawals,
                 TargetLevel = Withdraw.TargetLevel,
@@ -579,6 +628,7 @@ namespace JuiceZuneloCash.Core.Session
                 RemainingIdentityAmount = Withdraw.RemainingIdentityAmount,
                 WithdrawMethod = Withdraw.Method.Clone(),
                 ReviewHistory = new List<ReviewEntry>(Withdraw.History),
+                WithdrawAnalytics = WithdrawAnalytics.Clone(),
                 LastAdShownUtcTicks = Ads.LastAdShownUtcTicks,
                 TutorialShown = TutorialShown,
                 Settings = Settings.Clone(),
@@ -590,6 +640,7 @@ namespace JuiceZuneloCash.Core.Session
             IsFresh = false;
             Wallet.SetState(data.Balance, data.Extracting, data.LifetimeEarned);
             Levels.SetState(data.MergeCount);
+            SyncAnalyticsContext();
             Lucky.SetState(data.LuckyMergesSinceTrigger, data.LuckyHasTriggered);
             Chain.SetState(data.UnlockedTiers);
 
@@ -608,8 +659,16 @@ namespace JuiceZuneloCash.Core.Session
             int startBigLevel = data.LevelStageStartBigLevel > 0
                 ? data.LevelStageStartBigLevel
                 : Config.Withdraw.LevelRequirement.FirstWithdrawalTargetLevel;
+            int savedStage = data.WithdrawStage;
+            if (data.WithdrawNativeModelVersion < 1)
+            {
+                // 旧存档阶段编号 0/1/2（等级/资格/身份）及旧 3（本地审核）迁移到原生协议 1/2/3；旧本地审核直接回新一轮等级要求。
+                savedStage = savedStage <= 2 ? savedStage + 1 : 1;
+            }
+            if (savedStage < 1 || savedStage > 3) savedStage = 1;
+
             Withdraw.SetState(
-                Enum.IsDefined(typeof(WithdrawStage), data.WithdrawStage) ? (WithdrawStage)data.WithdrawStage : WithdrawStage.LevelRequirement,
+                (WithdrawStage)savedStage,
                 data.IsFirstWithdrawal,
                 data.CompletedWithdrawals,
                 data.LevelStageStartActualLevel,
@@ -617,11 +676,14 @@ namespace JuiceZuneloCash.Core.Session
                 data.RealSecondsAccumulated,
                 data.RemainingIdentityAmount,
                 data.WithdrawMethod,
-                data.ReviewHistory);
+                data.ReviewHistory,
+                data.CompletedWithdrawCycles);
 
             Ads.SetState(data.LastAdShownUtcTicks);
             TutorialShown = data.TutorialShown;
             Settings = (data.Settings ?? new SessionSettings()).Clone();
+            WithdrawAnalytics = data.WithdrawAnalytics?.Clone() ?? new WithdrawAnalyticsState();
+            SyncAnalyticsContext();
             _dirty = false;
         }
     }

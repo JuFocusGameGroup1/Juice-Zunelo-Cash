@@ -2,6 +2,7 @@ using System;
 using JuiceZuneloCash.Core.Items;
 using JuiceZuneloCash.Core.Session;
 using JuiceZuneloCash.Core.Withdraw;
+using JuiceZuneloCash.Presentation;
 using JuiceZuneloCash.Runtime.Art;
 using JuiceZuneloCash.Runtime.Board;
 using UnityEngine;
@@ -320,9 +321,12 @@ namespace JuiceZuneloCash.Runtime.UI
             RefreshNext(session);
         }
 
+        /// <summary>飞钱动画期间锁定顶部金额文本，由 CashFlyEffect 按到达进度递增，避免 HUD 快照覆盖闪烁。</summary>
+        public bool CashLabelLocked { get; set; }
+
         public void RefreshCash(GameSession session)
         {
-            if (_cashText != null) _cashText.text = WithdrawCopy.FormatCash(session.Wallet.Balance);
+            if (_cashText != null && !CashLabelLocked) _cashText.text = WithdrawCopy.FormatCash(session.Wallet.Balance);
         }
 
         public Text CashLabel => _cashText;
@@ -354,9 +358,91 @@ namespace JuiceZuneloCash.Runtime.UI
             LevelDisplayInfo display = session.GetLevelDisplay();
             if (_levelFill != null) _levelFill.fillAmount = (float)session.Levels.ProgressToNextLevel;
             if (_levelText != null) _levelText.text = "Level " + session.Levels.Level;
-            ApplyLevelBoardRule(display.Level == 1, display.Level.ToString());
+            bool isTargetBigLevel = display.Level >= display.TargetLevel;
+            ApplyLevelBoardRule(display.Level == 1, isTargetBigLevel, display.Level.ToString());
             if (_levelTargetText.Length > 1 && _levelTargetText[1] != null) _levelTargetText[1].text = display.TargetLevel.ToString();
-            if (_littleText != null) _littleText.text = display.SubLevelIndex + "/" + display.SubLevelCount;
+            ApplyLittleProgress(HudSnapshotMapper.FormatLittleProgress(display), display.SubLevelCount > 1, isTargetBigLevel);
+        }
+
+        private RectTransform _littleBgRect;
+        private bool _littlePlacementCached;
+        private Transform _littleOriginalParent;
+        private Transform _littleBgOriginalParent;
+        private Vector2 _littleOriginalAnchoredPos;
+        private Vector2 _littleBgOriginalAnchoredPos;
+
+        private void ApplyLittleProgress(string text, bool visible, bool moveUnderTarget)
+        {
+            if (_littleText == null)
+            {
+                _littleText = FindOptional<Text>("LevelBoard/LevelBadge/LittleText");
+            }
+
+            if (_littleBgRect == null && _littleText != null && _littleText.transform.parent != null)
+            {
+                Transform parent = _littleText.transform.parent;
+                foreach (Transform child in parent)
+                {
+                    if (child != _littleText.transform && child.name.StartsWith("LittleText") && child.GetComponent<Image>() != null)
+                    {
+                        _littleBgRect = (RectTransform)child;
+                        break;
+                    }
+                }
+            }
+
+            if (_littleBgRect == null)
+            {
+                Transform fallback = transform.Find("LevelBoard/LevelBadge/Image (1)");
+                if (fallback != null) _littleBgRect = (RectTransform)fallback;
+            }
+
+            if (_littleText != null)
+            {
+                _littleText.text = text ?? string.Empty;
+                _littleText.gameObject.SetActive(visible);
+            }
+            if (_littleBgRect != null)
+            {
+                _littleBgRect.gameObject.SetActive(visible);
+            }
+
+            if (_littleText == null || _littleBgRect == null)
+            {
+                return;
+            }
+
+            RectTransform textRect = (RectTransform)_littleText.transform;
+            if (!_littlePlacementCached)
+            {
+                _littlePlacementCached = true;
+                _littleOriginalParent = textRect.parent;
+                _littleOriginalAnchoredPos = textRect.anchoredPosition;
+                _littleBgOriginalParent = _littleBgRect.parent;
+                _littleBgOriginalAnchoredPos = _littleBgRect.anchoredPosition;
+            }
+
+            var badgeRt = transform.Find("LevelBoard/LevelBadge") as RectTransform;
+            var targetRt = transform.Find("LevelBoard/LevelTarget") as RectTransform;
+            var boardRt = badgeRt != null ? badgeRt.parent as RectTransform : null;
+            PlaceLittleNode(_littleBgRect, _littleBgOriginalParent, _littleBgOriginalAnchoredPos, boardRt, badgeRt, targetRt, moveUnderTarget);
+            PlaceLittleNode(textRect, _littleOriginalParent, _littleOriginalAnchoredPos, boardRt, badgeRt, targetRt, moveUnderTarget);
+            textRect.SetAsLastSibling();
+        }
+
+        private static void PlaceLittleNode(RectTransform rt, Transform originalParent, Vector2 originalPos, RectTransform boardRt, RectTransform badgeRt, RectTransform targetRt, bool moveUnderTarget)
+        {
+            rt.SetParent(originalParent, false);
+            rt.anchoredPosition = originalPos;
+            if (moveUnderTarget && boardRt != null && badgeRt != null && targetRt != null)
+            {
+                Vector3 localInBoard = boardRt.InverseTransformPoint(rt.position);
+                float badgeCenterX = boardRt.InverseTransformPoint(badgeRt.TransformPoint(new Vector3((0.5f - badgeRt.pivot.x) * badgeRt.rect.width, 0f, 0f))).x;
+                float targetCenterX = boardRt.InverseTransformPoint(targetRt.TransformPoint(new Vector3((0.5f - targetRt.pivot.x) * targetRt.rect.width, 0f, 0f))).x;
+                localInBoard.x += targetCenterX - badgeCenterX;
+                rt.position = boardRt.TransformPoint(localInBoard);
+                rt.SetParent(targetRt, true);
+            }
         }
 
         public void RefreshWithdraw(GameSession session)
@@ -640,6 +726,20 @@ namespace JuiceZuneloCash.Runtime.UI
         /// <summary>普通 toast 提醒已按反馈隐藏，只保留锤子/升级蒙层上的提示（ShowTargetingHint）。</summary>
         public void Toast(string message)
         {
+        }
+
+        /// <summary>在道具蒙层的提示条上临时显示一条提示，到期后自动恢复原来的瞄准提示文案。</summary>
+        public void ShowTargetingNotice(string message, float seconds = 2f)
+        {
+            if (string.IsNullOrEmpty(message))
+            {
+                return;
+            }
+
+            _toastUntil = Time.unscaledTime + Mathf.Max(0.5f, seconds);
+            _fade = 1f;
+            SetBubbleText(message);
+            SetBubbleAlpha(1f);
         }
 
         /// <summary>Standing hint in the bubble while an item waits for a target (教学 mockups); null or empty hides it.</summary>

@@ -126,7 +126,8 @@ namespace JuiceZuneloCash.Runtime.Board
             rangeObject.transform.localPosition = Vector3.zero;
             _rangeRenderer = rangeObject.AddComponent<SpriteRenderer>();
             _rangeRenderer.sprite = art != null ? art.Get(GameArt.Explosion) : null;
-            _rangeRenderer.sortingOrder = CupLayerManager.ExplosionSortingOrder;
+            // 放在桌面层（阴影之上、杯子之下），避免虚线范围圈盖住炸弹与杯身
+            _rangeRenderer.sortingOrder = CupLayerManager.MinCupSortingOrder - 1;
             Vector2 size = _rangeRenderer.sprite != null ? _rangeRenderer.sprite.bounds.size : Vector2.one;
             Vector2 radii = board.GetExplosionRadii(_explosionRadius);
             _rangeRenderer.transform.localScale = new Vector3(
@@ -170,7 +171,7 @@ namespace JuiceZuneloCash.Runtime.Board
             float remaining = _fuse.FuseSeconds - _fuse.Elapsed;
             if (remaining < _rangeLead)
             {
-                float fade = Mathf.Min(0.12f, _rangeLead * 0.5f);
+                float fade = Mathf.Min(0.25f, _rangeLead * 0.5f);
                 float alpha = Mathf.SmoothStep(0f, 1f, (_rangeLead - remaining) / fade);
                 _rangeRenderer.enabled = true;
                 _rangeRenderer.color = new Color(1f, 1f, 1f, alpha);
@@ -184,7 +185,15 @@ namespace JuiceZuneloCash.Runtime.Board
             float squash = -Mathf.Sin(impact * 2f * Mathf.PI) * impact * _deformation;
             float windup = _fuse.InLeadWindow && _fuse.LeadSeconds > 0f
                 ? 1f - remaining / _fuse.LeadSeconds : 0f;
-            float pulse = windup * (0.024f + 0.022f * Mathf.Sin(windup * 4f * Mathf.PI));
+            float pulse = windup * (0.06f + 0.07f * Mathf.Sin(windup * 14f * Mathf.PI));
+            if (_visualRenderer != null)
+            {
+                float heat = windup * (0.5f + 0.5f * Mathf.Sin(windup * 24f * Mathf.PI));
+                _visualRenderer.color = windup > 0f
+                    ? Color.Lerp(Color.white, new Color(1f, 0.5f, 0.3f, 1f), Mathf.Clamp01(heat))
+                    : Color.white;
+            }
+
             Transform visual = _visualRenderer.transform;
             visual.localPosition = Vector3.up * (ArtLift + 0.07f * hop - 0.35f * squash);
             visual.localRotation = Quaternion.Euler(0f, 0f, -9f * hop + 20f * squash);

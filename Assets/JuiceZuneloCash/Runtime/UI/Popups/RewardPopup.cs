@@ -20,6 +20,8 @@ namespace JuiceZuneloCash.Runtime.UI
         [SerializeField] private Text _claimAdLabel;
         [SerializeField] private RectTransform _onlyClaim;
 
+        protected override float CloseDurationSeconds => 0.15f;
+
         private Sprite _defaultMoneySprite;
         private bool _defaultMoneyAspect;
         private string _defaultClaimAdLabel;

@@ -89,7 +89,7 @@ namespace JuiceZuneloCash.Runtime.Board
         private SpriteRenderer _shooterShadow;
         private SpriteRenderer _targetingDimmer;
         private SpriteRenderer _blastGlow;
-        private const float BlastFlashSeconds = 0.08f;
+        private const float BlastFlashSeconds = 0.16f;
         private const float BlastShakeHeight = 0.18f;
         private const float BlastShakeWidth = BlastShakeHeight * 0.27f;
         private AudioClip _bombPop;
@@ -107,6 +107,7 @@ namespace JuiceZuneloCash.Runtime.Board
         private Vector2 _coverBaseScale;
         private BoardState _state = BoardState.Playing;
         private bool _inputEnabled = true;
+        private bool _modalPaused;
         private ItemType? _targetingItem;
         private bool _bombArmed;
         private bool _aiming;
@@ -889,7 +890,7 @@ namespace JuiceZuneloCash.Runtime.Board
                 {
                     if (GlassBoardRules.IsVanishResult(in evt))
                     {
-                        _vfx.PlayBombDust(unityPoint, _settings.BombExplosionRadius * 0.8f);
+                        _vfx.PlayBombDust(unityPoint, 0.56f);
                     }
 
                     float tierScale = Mathf.Lerp(0.82f, 1.32f, Mathf.InverseLerp(1f, 10f, evt.SourceTier));
@@ -1240,7 +1241,8 @@ namespace JuiceZuneloCash.Runtime.Board
                     return;
                 }
 
-                if (!IsInLaunchArea(Input.mousePosition) || Input.touchCount > 1 || !CanStartPush())
+                bool canStart = _bombArmed ? CanStartBombPush() : CanStartPush();
+                if (!IsInLaunchArea(Input.mousePosition) || Input.touchCount > 1 || !canStart)
                 {
                     return;
                 }
@@ -1353,6 +1355,32 @@ namespace JuiceZuneloCash.Runtime.Board
             GlassTierDefinition def = GlassTierCatalog.Get(tier);
             float radiusUnity = def.BodyRadius * GlassTuning.Fusion.BodyRadiusBoost * _mapping.UnityPerPhysics;
             return radiusUnity * 2f;
+        }
+
+        private bool CanStartBombPush()
+        {
+            if (Time.time < _launchCooldownUntil)
+            {
+                return false;
+            }
+
+            if (_sim != null)
+            {
+                float spotRadius = Mathf.Max(0.15f, _settings.BombRadius);
+                Vector2 shooterP = ShooterPosition;
+                for (int i = 0; i < _sim.BodyCount; i++)
+                {
+                    GlassBody b = _sim.GetBodyAt(i);
+                    if (b.Retired || b.IsBomb) continue;
+                    Vector2 cupU = GetViewRootUnity(in b);
+                    float dx = cupU.x - shooterP.x;
+                    float dy = cupU.y - shooterP.y;
+                    float reach = spotRadius + b.RimRadius * _mapping.UnityPerPhysics;
+                    if (dx * dx + dy * dy <= reach * reach) return false;
+                }
+            }
+
+            return true;
         }
 
         private bool CanStartPush()
@@ -1508,6 +1536,8 @@ namespace JuiceZuneloCash.Runtime.Board
             }
 
             _targetingItem = item;
+            _aiming = false;
+            ApplyPhysicsFreeze();
             UpdateTargetingPresentation();
             TargetingChanged?.Invoke(item);
             return true;
@@ -1517,18 +1547,29 @@ namespace JuiceZuneloCash.Runtime.Board
         {
             if (!_targetingItem.HasValue)
             {
+                ApplyPhysicsFreeze();
                 return;
             }
 
             _targetingItem = null;
+            ApplyPhysicsFreeze();
             UpdateTargetingPresentation();
             TargetingChanged?.Invoke(null);
+        }
+
+        private void ApplyPhysicsFreeze()
+        {
+            if (_sim != null)
+            {
+                _sim.Frozen = _modalPaused || _targetingItem.HasValue;
+            }
         }
 
         private void HandleTargetingTap()
         {
             Vector2 world = ScreenToWorld(Input.mousePosition);
             MergeElement best = null;
+            int bestSortingOrder = int.MinValue;
             float bestDistanceSq = float.MaxValue;
 
             if (_sim != null)
@@ -1542,29 +1583,23 @@ namespace JuiceZuneloCash.Runtime.Board
                         continue;
                     }
 
-                    SpriteRenderer sr = candidate.Renderer;
-                    Bounds hitBounds = sr != null
-                        ? sr.bounds
-                        : new Bounds(candidate.transform.position, new Vector3(0.4f, 0.4f, 0.4f));
-                    hitBounds.Expand(0.08f);
-                    if (world.x < hitBounds.min.x || world.x > hitBounds.max.x ||
-                        world.y < hitBounds.min.y || world.y > hitBounds.max.y)
+                    if (!IsPointOnCupBody(in b, world, out float normSq))
                     {
                         continue;
                     }
 
-                    float dx = world.x - hitBounds.center.x;
-                    float dy = world.y - hitBounds.center.y;
-                    float distSq = dx * dx + dy * dy;
-                    if (distSq < bestDistanceSq)
+                    // 重叠时优先选最上层的可见杯（sortingOrder 大者在上），同层再比离杯身中心距离。
+                    int order = candidate.Renderer != null ? candidate.Renderer.sortingOrder : candidate.gameObject.GetInstanceID();
+                    if (best == null || order > bestSortingOrder || (order == bestSortingOrder && normSq < bestDistanceSq))
                     {
-                        bestDistanceSq = distSq;
+                        bestSortingOrder = order;
+                        bestDistanceSq = normSq;
                         best = candidate;
                     }
                 }
             }
 
-            if (best != null)
+            if (best != null && _targetingItem.HasValue)
             {
                 ElementSelected?.Invoke(best, _targetingItem.Value);
             }
@@ -1573,6 +1608,36 @@ namespace JuiceZuneloCash.Runtime.Board
                 // 道具蒙层上点击空白位置：关闭本次道具使用界面。
                 CancelTargeting();
             }
+        }
+
+        private bool IsPointOnCupBody(in GlassBody b, Vector2 world, out float normalizedDistanceSq)
+        {
+            normalizedDistanceSq = float.MaxValue;
+            if (_mapping == null) return false;
+
+            float unityPerPhys = _mapping.UnityPerPhysics;
+            Vector2 centerU;
+            float rx;
+            float ry;
+
+            if (_sim != null && _sim.CollisionMode == GlassCollisionMode.Capsule)
+            {
+                _sim.GetCapsuleGeometry(in b, out GlassVec2 center, out GlassVec2 segHalf, out float r);
+                centerU = ToVec(_mapping.ToUnity(center));
+                rx = Mathf.Max(0.12f, (r + Mathf.Abs(segHalf.X)) * unityPerPhys);
+                ry = Mathf.Max(0.14f, (r + Mathf.Abs(segHalf.Y)) * unityPerPhys);
+            }
+            else
+            {
+                centerU = ToVec(_mapping.ToUnity(b.FootCenter));
+                rx = Mathf.Max(0.12f, b.BodyRadius * unityPerPhys * 0.95f);
+                ry = Mathf.Max(0.14f, b.BodyRadius * unityPerPhys * 1.15f);
+            }
+
+            float nx = (world.x - centerU.x) / rx;
+            float ny = (world.y - centerU.y) / ry;
+            normalizedDistanceSq = nx * nx + ny * ny;
+            return normalizedDistanceSq <= 1f;
         }
 
         public bool ApplyTargetedItem(MergeElement element, ItemType item)
@@ -1593,16 +1658,19 @@ namespace JuiceZuneloCash.Runtime.Board
                         return true;
 
                     case ItemType.Upgrade:
-                        if (!_session.OnUpgradeItem(element.Tier, out int newTier))
+                        int fromTier = element.Tier;
+                        if (_session == null || fromTier < 1 || fromTier >= _session.Chain.MaxTier)
                         {
                             return false;
                         }
 
                         Vector2 viewRootBefore = GetViewRootUnity(_sim.GetBodyAt(slot));
+                        int newTier = fromTier + 1;
                         if (!_sim.SetTier(handle, newTier))
                         {
                             return false;
                         }
+
                         _sim.GetBodyRef(slot).Position = PhysicsBodyPositionForViewRoot(viewRootBefore, newTier);
                         element.ApplyTier(newTier, _art);
                         SyncCapsuleToKernel(element);
@@ -1610,6 +1678,15 @@ namespace JuiceZuneloCash.Runtime.Board
                         {
                             Vector2 posU = GetViewRootUnity(in upgradedBody);
                             element.ApplyViewTransform(posU, upgradedBody.Growth);
+                        }
+
+                        _session.OnUpgradeItem(fromTier, out _);
+                        if (_vfx != null)
+                        {
+                            Vector2 burstPos = element.Renderer != null
+                                ? (Vector2)element.Renderer.bounds.center
+                                : (Vector2)element.transform.position;
+                            _vfx.PlayMergeBurst(burstPos, newTier, 1f);
                         }
                         return true;
 
@@ -1760,7 +1837,7 @@ namespace JuiceZuneloCash.Runtime.Board
             int destroyed = 0;
             if (_vfx != null)
             {
-                _vfx.PlayBombDust(burst, radius * 1.45f);
+                _vfx.PlayBombDust(burst, radius * 1.7f);
             }
 
             // The clear test uses view roots. Convert the same origin back to the solver's foot plane.
@@ -1821,7 +1898,7 @@ namespace JuiceZuneloCash.Runtime.Board
             if (_blastGlow != null && _blastGlow.sprite != null)
             {
                 _blastGlow.transform.position = new Vector3(burst.x, burst.y, _blastGlow.transform.position.z);
-                _blastGlowRadius = Mathf.Max(radii.x, radii.y) * 0.7f;
+                _blastGlowRadius = Mathf.Max(radii.x, radii.y) * 0.85f;
                 _blastGlowStart = Time.unscaledTime;
                 _blastGlow.color = new Color(1f, 0.72f, 0.25f, 1f);
                 _blastGlow.enabled = true;
@@ -1829,8 +1906,27 @@ namespace JuiceZuneloCash.Runtime.Board
 
             if (Application.isPlaying && _camera != null)
             {
-                _shakeDuration = 0.17f;
+                _shakeDuration = 0.28f;
                 _shakeUntil = Time.unscaledTime + _shakeDuration;
+            }
+
+            if (Application.isPlaying && _art != null)
+            {
+                if (_bombShockwave == null)
+                {
+                    _bombShockwave = EnsureWorldSprite("BombShockwave", _art.Get(GameArt.Explosion), position,
+                        CupLayerManager.ExplosionSortingOrder - 1, out _);
+                    if (_bombShockwave != null) _bombShockwave.enabled = false;
+                }
+
+                if (_bombShockwave != null)
+                {
+                    _bombShockwave.transform.position = new Vector3(position.x, position.y, _bombShockwave.transform.position.z);
+                    _bombShockwaveRadii = radii;
+                    _bombShockwaveStart = Time.unscaledTime;
+                    _bombShockwave.color = new Color(1f, 0.9f, 0.6f, 0.9f);
+                    _bombShockwave.enabled = true;
+                }
             }
 
             BombExploded?.Invoke(destroyed);
@@ -1891,6 +1987,8 @@ namespace JuiceZuneloCash.Runtime.Board
             _collapsing.Clear();
             _shakeUntil = 0f;
             if (_blastGlow != null) _blastGlow.enabled = false;
+            if (_bombAimPreviewRing != null) _bombAimPreviewRing.enabled = false;
+            if (_bombShockwave != null) _bombShockwave.enabled = false;
 
             foreach (KeyValuePair<int, MergeElement> kv in _viewsByHandle)
             {
@@ -1913,11 +2011,13 @@ namespace JuiceZuneloCash.Runtime.Board
 
             _state = BoardState.Playing;
             _inputEnabled = true;
+            _modalPaused = false;
             _aiming = false;
             _shooterWorldX = -1f;
             ResetFailTimers();
             SetWarningState(FailWarningState.Normal);
             CancelTargeting();
+            ApplyPhysicsFreeze();
             if (_bombArmed)
             {
                 _bombArmed = false;
@@ -1936,13 +2036,14 @@ namespace JuiceZuneloCash.Runtime.Board
 
         public void SetPaused(bool paused)
         {
+            _modalPaused = paused;
             _inputEnabled = !paused;
             if (paused)
             {
                 _aiming = false;
             }
 
-            if (_sim != null) _sim.Frozen = paused;
+            ApplyPhysicsFreeze();
             UpdateTargetingPresentation();
         }
 
@@ -2031,13 +2132,100 @@ namespace JuiceZuneloCash.Runtime.Board
                 float gy = glowBounds.y > 0.0001f ? diameter / glowBounds.y : 1f;
                 _blastGlow.transform.localScale = new Vector3(gx, gy, 1f);
                 Color glowColor = _blastGlow.color;
-                glowColor.a = 0.52f * Mathf.Pow(1f - p, 1.6f);
+                glowColor.a = 0.68f * Mathf.Pow(1f - p, 1.6f);
                 _blastGlow.color = glowColor;
                 if (p >= 1f)
                 {
                     _blastGlow.enabled = false;
                 }
             }
+
+            if (_bombShockwave != null && _bombShockwave.enabled)
+            {
+                float p = Mathf.Clamp01((Time.unscaledTime - _bombShockwaveStart) / ShockwaveSeconds);
+                Vector2 b = _bombShockwave.sprite != null ? (Vector2)_bombShockwave.sprite.bounds.size : Vector2.one;
+                float grow = Mathf.Lerp(0.45f, 2.1f, 1f - Mathf.Pow(1f - p, 3f));
+                float sx = b.x > 0.0001f ? (2f * _bombShockwaveRadii.x * grow) / b.x : 1f;
+                float sy = b.y > 0.0001f ? (2f * _bombShockwaveRadii.y * grow) / b.y : 1f;
+                Vector3 ps = _root != null ? _root.localScale : Vector3.one;
+                _bombShockwave.transform.localScale = new Vector3(sx / Mathf.Max(0.01f, ps.x), sy / Mathf.Max(0.01f, ps.y), 1f);
+                Color c = _bombShockwave.color;
+                c.a = 0.85f * Mathf.Pow(1f - p, 1.5f);
+                _bombShockwave.color = c;
+                if (p >= 1f)
+                {
+                    _bombShockwave.enabled = false;
+                }
+            }
+
+            UpdateBombAimPreview();
+        }
+
+        private SpriteRenderer _bombAimPreviewRing;
+        private SpriteRenderer _bombShockwave;
+        private Vector2 _bombShockwaveRadii;
+        private float _bombShockwaveStart;
+        private const float ShockwaveSeconds = 0.38f;
+
+        private void UpdateBombAimPreview()
+        {
+            if (!_bombArmed || _sim == null || _state != BoardState.Playing || !IsInputEnabled || _art == null)
+            {
+                if (_bombAimPreviewRing != null) _bombAimPreviewRing.enabled = false;
+                return;
+            }
+
+            if (_bombAimPreviewRing == null)
+            {
+                _bombAimPreviewRing = EnsureWorldSprite("BombAimPreviewRing", _art.Get(GameArt.Explosion),
+                    ShooterPosition, CupLayerManager.MinCupSortingOrder - 1, out _);
+                if (_bombAimPreviewRing != null) _bombAimPreviewRing.enabled = false;
+            }
+
+            if (_bombAimPreviewRing == null || _bombAimPreviewRing.sprite == null) return;
+
+            Vector2 start = ShooterPosition;
+            Vector2 dir = ComputeAimDirection(start);
+            float travel = ComputeBombRayTravel(start, dir, 14f);
+            Vector2 target = start + dir * travel;
+            Vector2 radii = GetExplosionRadii(_settings.BombExplosionRadius);
+            Vector2 size = _bombAimPreviewRing.sprite.bounds.size;
+            Vector3 ps = _root != null ? _root.localScale : Vector3.one;
+            float sx = size.x > 0.0001f ? (2f * radii.x) / (size.x * Mathf.Max(0.01f, ps.x)) : 1f;
+            float sy = size.y > 0.0001f ? (2f * radii.y) / (size.y * Mathf.Max(0.01f, ps.y)) : 1f;
+
+            _bombAimPreviewRing.transform.position = new Vector3(target.x, target.y, _bombAimPreviewRing.transform.position.z);
+            _bombAimPreviewRing.transform.localScale = new Vector3(sx, sy, 1f);
+            _bombAimPreviewRing.color = new Color(1f, 0.96f, 0.8f, 0.65f + 0.2f * Mathf.Sin(Time.unscaledTime * 8f));
+            _bombAimPreviewRing.enabled = true;
+        }
+
+        private float ComputeBombRayTravel(Vector2 start, Vector2 dir, float maxTravel)
+        {
+            float bestT = maxTravel;
+            if (_sim == null || _mapping == null) return bestT;
+
+            for (int i = 0; i < _sim.BodyCount; i++)
+            {
+                GlassBody b = _sim.GetBodyAt(i);
+                if (b.Retired || b.IsBomb) continue;
+                Vector2 center = GetViewRootUnity(in b);
+                float radius = Mathf.Max(0.15f, b.BodyRadius * _mapping.UnityPerPhysics + _settings.BombRadius * 0.5f);
+                Vector2 oc = start - center;
+                float bHalf = Vector2.Dot(oc, dir);
+                float c = Vector2.Dot(oc, oc) - radius * radius;
+                if (c <= 0f)
+                {
+                    bestT = Mathf.Min(bestT, 1.2f);
+                    continue;
+                }
+
+                float disc = bHalf * bHalf - c;
+                if (disc < 0f) continue;
+                float t = -bHalf - Mathf.Sqrt(disc);
+                if (t > 0.4f && t < bestT) bestT = t;
+            }
+            return bestT;
         }
 
         private void OnDisable()

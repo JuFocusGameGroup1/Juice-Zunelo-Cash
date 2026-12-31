@@ -32,6 +32,7 @@ namespace JuiceZuneloCash.Runtime.UI
         private bool _originsCaptured;
         private CanvasGroup _group;
         private Coroutine _motion;
+        private bool _autoExitDone;
 
         protected override void Collect()
         {
@@ -82,9 +83,10 @@ namespace JuiceZuneloCash.Runtime.UI
         protected override void PlayClose()
         {
             StopMotion();
-            if (!Application.isPlaying)
+            if (!Application.isPlaying || _autoExitDone)
             {
-                DestroyImmediate(gameObject);
+                if (_autoExitDone) Destroy(gameObject);
+                else DestroyImmediate(gameObject);
             }
             else if (gameObject.activeInHierarchy)
             {
@@ -124,10 +126,20 @@ namespace JuiceZuneloCash.Runtime.UI
                 yield return null;
             }
 
+            // 先在栈内完成右滑退场再 Close 出栈，避免队列里的下一个弹窗叠在未退完的横幅上
+            Group().blocksRaycasts = false;
+            yield return ExitSlide();
+            _autoExitDone = true;
             Close();
         }
 
         private IEnumerator Exit()
+        {
+            yield return ExitSlide();
+            Destroy(gameObject);
+        }
+
+        private IEnumerator ExitSlide()
         {
             float width = SlideWidth();
             float startOffset = _frame != null ? _frame.anchoredPosition.x - _frameOrigin.x : 0f;
@@ -145,7 +157,8 @@ namespace JuiceZuneloCash.Runtime.UI
                 yield return null;
             }
 
-            Destroy(gameObject);
+            SetSlideOffset(width);
+            SetBackdropAlpha(0f);
         }
 
         private void StopMotion()

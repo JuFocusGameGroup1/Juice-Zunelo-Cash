@@ -199,7 +199,7 @@ MonoBehaviour:
     m_HorizontalOverflow: 0
     m_VerticalOverflow: 1
     m_LineSpacing: 0.7
-  m_Text: All items on the table will be cleared and you'll lose your current score.
+  m_Text: All items on the table will be cleared and you'll lose your merge progress.
 --- !u!1 &953212971464557447
 GameObject:
   m_ObjectHideFlags: 0
@@ -279,7 +279,7 @@ MonoBehaviour:
     m_HorizontalOverflow: 0
     m_VerticalOverflow: 1
     m_LineSpacing: 1.15
-  m_Text: Restart ?
+  m_Text: Restart?
 --- !u!114 &8267181866185454762
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -709,7 +709,7 @@ MonoBehaviour:
     m_HorizontalOverflow: 0
     m_VerticalOverflow: 1
     m_LineSpacing: 1.15
-  m_Text: Are you sure you want to restart ?
+  m_Text: Are you sure you want to restart?
 --- !u!1 &5818523267372082892
 GameObject:
   m_ObjectHideFlags: 0

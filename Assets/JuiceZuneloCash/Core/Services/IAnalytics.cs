@@ -12,6 +12,14 @@ namespace JuiceZuneloCash.Core.Services
         void Track(string eventName, IReadOnlyDictionary<string, object> parameters = null);
     }
 
+    /// <summary>Optional sink context carrying the player's current displayed level.</summary>
+    public interface IAnalyticsUserContext
+    {
+        int UserLevel { get; set; }
+
+        int LevelId { get; set; }
+    }
+
     public static class AnalyticsExtensions
     {
         /// <summary>Track("merge", "tier", 9, "level", 3) style helper.</summary>

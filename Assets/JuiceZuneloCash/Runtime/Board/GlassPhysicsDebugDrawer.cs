@@ -506,7 +506,9 @@ namespace JuiceZuneloCash.Runtime.Board
             Matrix4x4 prevMatrix = GUI.matrix;
             Color prevBg = GUI.backgroundColor;
             Color prevColor = GUI.color;
-            GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f));
+            // 下移避开顶部等级徽章与合成链区域，避免调试框挡住 HUD
+            const float topShiftLogical = 190f;
+            GUI.matrix = Matrix4x4.Translate(new Vector3(0f, topShiftLogical, 0f)) * Matrix4x4.Scale(new Vector3(scale, scale, 1f));
 
             try
             {

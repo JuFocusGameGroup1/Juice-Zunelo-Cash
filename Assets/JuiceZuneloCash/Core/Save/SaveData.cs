@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using JuiceZuneloCash.Core.Analytics;
 using JuiceZuneloCash.Core.Session;
 using JuiceZuneloCash.Core.Withdraw;
 
@@ -38,6 +39,8 @@ namespace JuiceZuneloCash.Core.Save
 
         // Withdrawal
         public int WithdrawStage;
+        public int WithdrawNativeModelVersion;
+        public int CompletedWithdrawCycles;
         public bool IsFirstWithdrawal = true;
         public int CompletedWithdrawals;
         public int TargetLevel;
@@ -47,6 +50,7 @@ namespace JuiceZuneloCash.Core.Save
         public double RemainingIdentityAmount;
         public WithdrawMethod WithdrawMethod = new WithdrawMethod();
         public List<ReviewEntry> ReviewHistory = new List<ReviewEntry>();
+        public WithdrawAnalyticsState WithdrawAnalytics = new WithdrawAnalyticsState();
 
         // Ads
         public long LastAdShownUtcTicks;

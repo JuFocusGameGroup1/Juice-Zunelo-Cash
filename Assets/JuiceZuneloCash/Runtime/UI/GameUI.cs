@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using JuiceZuneloCash.Core.Ad;
 using JuiceZuneloCash.Core.Items;
 using JuiceZuneloCash.Core.Session;
@@ -42,7 +43,6 @@ namespace JuiceZuneloCash.Runtime.UI
         private BoardController _board;
         private GameArt _art;
         private TransitionScreen _transition;
-        private float _liveRefreshTimer;
         private CashFlyEffect _cashFly;
         private Vector2 _rewardClaimOriginLocal;
         private HudStatePresenter _hudPresenter;
@@ -67,7 +67,8 @@ namespace JuiceZuneloCash.Runtime.UI
         public bool IsModalOpen =>
             (_popups != null && _popups.AnyOpen) || _transition != null
             || (_withdraw != null && _withdraw.IsOpen)
-            || (_debug != null && _debug.IsOpen);
+            || (_debug != null && _debug.IsOpen)
+            || _nativeWithdrawPageOpen;
 
         // ---- Lifecycle ------------------------------------------------------------
 
@@ -98,9 +99,14 @@ namespace JuiceZuneloCash.Runtime.UI
                 _transition = null;
             }
 
-            if (_withdraw.IsOpen)
+            // 本地 UGUI 提现页不再作为提现入口使用，常驻隐藏；提现统一走 NativeWithdrawBridge 原生协议。
+            if (_withdraw != null)
             {
-                _withdraw.Close();
+                if (_withdraw.IsOpen)
+                {
+                    _withdraw.Close();
+                }
+                _withdraw.gameObject.SetActive(false);
             }
 
             if (_debug.IsOpen)
@@ -109,9 +115,15 @@ namespace JuiceZuneloCash.Runtime.UI
             }
 
             _gameScreen.Bind(this);
+            _nativeWithdrawPageOpen = false;
             _withdraw.Bind(this);
             _debug.Bind(this);
-            _targetBubble.Bind(OnTargetConfirmed);
+            _targetBubble.Bind(OnTargetConfirmed, el =>
+            {
+                if (el == null) return Vector2.zero;
+                Vector3 top = new Vector3(el.transform.position.x, el.Top, 0f);
+                return UiKit.WorldToDesign(_canvas, _designRoot, _boot.Camera, top);
+            });
             _targetBubble.Hide();
             _gameScreen.ShowTargetingHint(null);
             _gameScreen.SetTargetingOverlay(false);
@@ -220,13 +232,12 @@ namespace JuiceZuneloCash.Runtime.UI
             _gameScreen.UpdateHighlight(_board);
             _gameScreen.UpdateToast();
 
-            _hudPresenter?.Tick(Time.unscaledDeltaTime);
-            _liveRefreshTimer += Time.unscaledDeltaTime;
-            if (_liveRefreshTimer >= 1f)
+            if (_cashFly != null && _session != null && _session.PendingRewardCount > 0)
             {
-                _liveRefreshTimer = 0f;
-                _withdraw.RefreshLive(_session);
+                TryShowRewardPopup();
             }
+
+            _hudPresenter?.Tick(Time.unscaledDeltaTime);
         }
 
         // ---- Modal handling -----------------------------------------------------------
@@ -327,7 +338,7 @@ namespace JuiceZuneloCash.Runtime.UI
             OnSessionChanged();
             if (result != null && result.Amount > 0d)
             {
-                PlayCashFly(result.Amount, _rewardClaimOriginLocal);
+                PlayCashFly(result.Amount, _rewardClaimOriginLocal, true);
             }
         }
 
@@ -382,15 +393,24 @@ namespace JuiceZuneloCash.Runtime.UI
         private void OnBombArmedChanged(bool armed)
         {
             _gameScreen.RefreshItems(_session, _board);
+            if (armed)
+            {
+                _gameScreen.ShowTargetingHint("Drag to aim, release to launch the bomb");
+            }
+            else if (_board == null || !_board.TargetingItem.HasValue)
+            {
+                _gameScreen.ShowTargetingHint(null);
+            }
         }
 
         private void OnTargetingChanged(ItemType? item)
         {
+            _targetBubble.Hide();
             _gameScreen.SetTargetingOverlay(item.HasValue);
+            _debug?.SetSuppressedForTargeting(item.HasValue);
             if (!item.HasValue)
             {
                 _gameScreen.ShowTargetingHint(null);
-                _targetBubble.Hide();
                 return;
             }
 
@@ -405,33 +425,140 @@ namespace JuiceZuneloCash.Runtime.UI
 
         // ---- HUD callbacks ---------------------------------------------------------------
 
+        private bool _nativeWithdrawPageOpen;
+
+        public bool IsNativeWithdrawPageOpen => _nativeWithdrawPageOpen;
+
+        /// <summary>顶部金额 Cash 区域点击：对齐 Casual OpenPageFromHeader，不强制关卡门槛。</summary>
         public void OnCashClicked()
         {
-            OpenWithdrawScreen();
+            OpenNativeWithdrawPage(false);
         }
 
+        /// <summary>顶部 Withdraw 按钮点击：对齐 Casual OpenPage(true)，等级阶段未达标时不打开原生页。</summary>
         public void OnWithdrawClicked()
         {
-            OpenWithdrawScreen();
+            OpenNativeWithdrawPage(true);
         }
 
-        private void OpenWithdrawScreen()
+        private void OpenNativeWithdrawPage(bool requireLevelGoal)
         {
-            if (IsModalOpen && !_withdraw.IsOpen)
+            if (_session == null || _nativeWithdrawPageOpen || NativeWithdrawBridge.IsAdShowing)
             {
                 return;
             }
 
-            if (!_withdraw.IsOpen)
+            WithdrawController withdraw = _session.Withdraw;
+            if (IsModalOpen || (requireLevelGoal && withdraw.Stage == WithdrawStage.LevelRequirement && !withdraw.IsLevelRequirementMet))
             {
-                _board.CancelTargeting();
-                _withdraw.Show();
-                UpdateModalState();
+                return;
+            }
+
+            _board.CancelTargeting();
+            withdraw.RequestNativeStage();
+            _nativeWithdrawPageOpen = true;
+            UpdateModalState();
+
+            _boot.JuiceAnalytics?.WithdrawView(withdraw.Method != null ? withdraw.Method.MethodType : string.Empty);
+            WithdrawalPageState state = BuildNativeWithdrawPageState();
+            NativeWithdrawBridge.ShowWithdraw(state.userLevel, state.money, state.stage, state);
+
+            UpdateModalState();
+            _hudPresenter?.RefreshNow();
+        }
+
+        public void OnNativeWithdrawAction(string action)
+        {
+            switch (action)
+            {
+                case "withdrawal_opened":
+                    _nativeWithdrawPageOpen = true;
+                    UpdateModalState();
+                    break;
+
+                case "withdrawal_return":
+                case "withdrawal_continue":
+                case "withdrawal_fail":
+                    _nativeWithdrawPageOpen = false;
+                    UpdateModalState();
+                    _hudPresenter?.RefreshNow();
+                    RefreshLevelStartHint();
+                    ResumePopups();
+                    break;
+
+                case "withdrawal_watch_video":
+                    if (_session != null && _session.Withdraw.Stage == WithdrawStage.Eligibility && !_session.Withdraw.IsEligibilityMet && !NativeWithdrawBridge.IsAdShowing)
+                    {
+                        OnWatchTimeAdClicked();
+                    }
+                    break;
+            }
+        }
+
+        public void OnNativeWithdrawTimeChanged()
+        {
+            _hudPresenter?.RefreshNow();
+            if (_nativeWithdrawPageOpen && _session != null)
+            {
+                NativeWithdrawBridge.UpdateWithdraw(BuildNativeWithdrawPageState());
+            }
+        }
+
+        private WithdrawalPageState BuildNativeWithdrawPageState()
+        {
+            WithdrawController w = _session.Withdraw;
+            LevelDisplayInfo display = _session.GetLevelDisplay();
+            int levelTable = w.IsFirstWithdrawal ? 1 : 2;
+            int levelGoal = w.IsFirstWithdrawal ? w.TargetLevel : (w.TargetLevel - w.LevelStageStartBigLevel);
+            if (levelGoal <= 0) levelGoal = 40;
+
+            int cycleBase = w.IsFirstWithdrawal ? 1 : w.LevelStageStartBigLevel;
+            int completedInCycle = Mathf.Clamp(display.Level - cycleBase, 0, levelGoal);
+            int cycleStartMainLevel = Mathf.Max(0, cycleBase - 1);
+            double remainingRealSeconds = Math.Max(0d, w.RequiredRealSeconds - w.RealSecondsAccumulated);
+            bool levelGoalReached = w.IsLevelRequirementMet;
+            bool withdrawalReady = w.IsStageRequirementMet && w.Stage != WithdrawStage.Review;
+
+            string buttonAction;
+            if (w.Stage == WithdrawStage.Eligibility && !w.IsEligibilityMet)
+            {
+                buttonAction = "watchRewardedVideo";
+            }
+            else if (w.Stage == WithdrawStage.IdentityVerification)
+            {
+                buttonAction = w.IsIdentityMet ? "withdraw" : "earnIdentityMoney";
             }
             else
             {
-                _withdraw.Refresh(_session);
+                buttonAction = levelGoalReached ? "withdraw" : "reachLevel";
             }
+
+            return new WithdrawalPageState
+            {
+                stage = (int)w.Stage,
+                state = (int)w.Stage,
+                userLevel = display.Level.ToString(CultureInfo.InvariantCulture),
+                money = Math.Round(_session.Wallet.Balance, 2).ToString(CultureInfo.InvariantCulture),
+                updateOnly = false,
+                levelGoalReached = levelGoalReached,
+                completedMainLevel = cycleStartMainLevel + completedInCycle,
+                completedCycles = w.CompletedCycles,
+                levelTable = levelTable,
+                levelGoal = levelGoal,
+                cycleStartMainLevel = cycleStartMainLevel,
+                luckyCardClaimed = false,
+                withdrawalReady = withdrawalReady,
+                nextStage = withdrawalReady ? w.NextNativeStage : (int)w.Stage,
+                playedMinutes = Mathf.Max(0, Mathf.FloorToInt((float)w.DisplayMinutesElapsed)),
+                remainingRealSeconds = remainingRealSeconds,
+                remainingDisplayMinutes = Mathf.Max(0, Mathf.CeilToInt((float)w.DisplayMinutesRemaining)),
+                identityTargetMoney = w.IdentityTarget,
+                identityEarnedMoney = w.IdentityTarget - w.RemainingIdentityAmount,
+                remainingIdentityMoney = w.RemainingIdentityAmount,
+                identityProgress = w.IdentityProgress,
+                identityComplete = w.IsIdentityMet,
+                buttonAction = buttonAction
+            };
         }
 
         public void OnWithdrawScreenClosed()
@@ -514,10 +641,16 @@ namespace JuiceZuneloCash.Runtime.UI
         /// <summary>The player taps a cup: "This one?" + Yes appear at the cup (教程2).</summary>
         private void OnElementSelected(MergeElement element, ItemType item)
         {
+            if (element == null || !element.IsAlive || _session == null)
+            {
+                _targetBubble.Hide();
+                return;
+            }
+
             if (item == ItemType.Upgrade && element.Tier >= _session.Chain.MaxTier)
             {
                 _targetBubble.Hide();
-                Toast("This cup is already at the highest level.");
+                _gameScreen.ShowTargetingNotice("This cup is already at the highest level.");
                 return;
             }
 
@@ -527,70 +660,34 @@ namespace JuiceZuneloCash.Runtime.UI
 
         private void OnTargetConfirmed(MergeElement element, ItemType item)
         {
-            if (_board != null && _board.ApplyTargetedItem(element, item))
+            if (_board == null)
             {
-                _session.TryUseItem(item);
-            }
-
-            _board?.CancelTargeting();
-        }
-
-        public void OnWithdrawNowClicked()
-        {
-            WithdrawStage before = _session.Withdraw.Stage;
-            if (!_session.AdvanceWithdrawStage(out string reason))
-            {
-                Toast(reason == "withdraw method required" ? "Fill in your withdraw method first." : "Keep playing to finish this step.");
-                _withdraw.Refresh(_session);
                 return;
             }
 
-            // 过渡界面: the first visit stops at "Application accepted" and asks the player to
-            // complete the stage; coming back finished plays the rest of the checklist.
-            switch (_session.Withdraw.Stage)
+            if (element == null || !element.IsAlive || _session == null || !_session.Inventory.HasAny(item))
             {
-                case WithdrawStage.Eligibility:
-                    _withdraw.Close();
-                    ShowTransition(
-                        new[] { "Checking environment", "Secure environment", "Checking eligibility", "Application accepted" },
-                        WithdrawCopy.GetEligibilityTransitionText(_session.Withdraw.TargetMinutes) + ".",
-                        "Continue",
-                        () => EnqueuePopup(ShowLevelStartHint));
-                    break;
+                _board.CancelTargeting();
+                return;
+            }
 
-                case WithdrawStage.IdentityVerification:
-                    _withdraw.Close();
-                    ShowTransition(
-                        new[] { "Checking eligibility", "Eligibility approved", "Verifying identity", "Application accepted" },
-                        WithdrawCopy.GetIdentityTransitionText(_session.Withdraw.RemainingIdentityAmount),
-                        "Earn Now",
-                        () => EnqueuePopup(ShowLevelStartHint));
-                    break;
-
-                default:
-                    if (before == WithdrawStage.IdentityVerification)
-                    {
-                        ShowTransition(
-                            new[] { "Identity verified", "Finalizing transfer", "Withdrawal submitted" },
-                            string.Empty,
-                            "OK",
-                            () => _withdraw.Refresh(_session));
-                    }
-
-                    break;
+            bool applied = _board.ApplyTargetedItem(element, item);
+            if (applied)
+            {
+                _session.TryUseItem(item);
+                _board.CancelTargeting();
+            }
+            else if (item == ItemType.Upgrade && element.Tier >= _session.Chain.MaxTier)
+            {
+                _gameScreen.ShowTargetingNotice("This cup is already at the highest level.");
+            }
+            else
+            {
+                _board.CancelTargeting();
             }
         }
 
-        private void ShowTransition(string[] steps, string finalText, string buttonLabel, Action onDone)
-        {
-            _transition = TransitionScreen.Show(_transitionScreen, _designRoot, steps, finalText, buttonLabel, () =>
-            {
-                _transition = null;
-                onDone?.Invoke();
-                UpdateModalState();
-            });
-            UpdateModalState();
-        }
+
 
         public void OnWatchTimeAdClicked()
         {
@@ -624,8 +721,16 @@ namespace JuiceZuneloCash.Runtime.UI
 
         private void WatchRewarded(Action<bool> onCompleted)
         {
+            if (NativeWithdrawBridge.IsAdShowing || _boot == null || _boot.Ads == null)
+            {
+                onCompleted?.Invoke(false);
+                return;
+            }
+
+            NativeWithdrawBridge.IsAdShowing = true;
             _boot.Ads.ShowRewarded(completed =>
             {
+                NativeWithdrawBridge.IsAdShowing = false;
                 _session.Ads.NotifyAdShown(AdType.Rewarded);
                 onCompleted(completed);
             });
@@ -635,11 +740,21 @@ namespace JuiceZuneloCash.Runtime.UI
 
         private void ShowTutorial()
         {
-            _popups.Replace<TutorialPopup>()?.Bind(() => _session.MarkCompleteTutorial());
+            TutorialPopup popup = _popups.Replace<TutorialPopup>();
+            if (popup != null)
+            {
+                _boot.JuiceAnalytics?.NewbieGuide(1, false, 1);
+                popup.Bind(() => _session.MarkCompleteTutorial());
+            }
         }
 
         private void ShowLevelStartHint()
         {
+            if (_session == null || _session.Withdraw.Stage == WithdrawStage.Review)
+            {
+                return;
+            }
+
             LevelStartHintPopup popup = _popups.Replace<LevelStartHintPopup>();
             RefreshLevelStartHint(popup);
         }
@@ -658,7 +773,7 @@ namespace JuiceZuneloCash.Runtime.UI
 
         private void TryShowRewardPopup()
         {
-            if (_showingRewardPopup || _rewardPopupDismissed || IsModalOpen || _session == null || _session.PendingRewardCount <= 0)
+            if (_showingRewardPopup || _rewardPopupDismissed || IsModalOpen || (_cashFly != null && _cashFly.IsBusy) || _session == null || _session.PendingRewardCount <= 0)
             {
                 return;
             }
@@ -702,11 +817,18 @@ namespace JuiceZuneloCash.Runtime.UI
                 }
             };
 
+            var rewardTrack = _boot.JuiceAnalytics?.BeginReward(pending.Kind == PendingRewardKind.LuckyBonus, pending.Level);
+            rewardTrack?.Show();
+
             void ClaimAd(bool completed)
             {
                 if (completed)
                 {
-                    _session.ClaimPendingReward(pending, true);
+                    ClaimResult result = _session.ClaimPendingReward(pending, true);
+                    if (result != null)
+                    {
+                        rewardTrack?.Claim(true, result.Amount);
+                    }
                 }
             }
 
@@ -722,7 +844,11 @@ namespace JuiceZuneloCash.Runtime.UI
                 {
                     clickedClaim = true;
                     CaptureRewardClaimOrigin();
-                    _session.ClaimPendingReward(pending, false);
+                    ClaimResult result = _session.ClaimPendingReward(pending, false);
+                    if (result != null)
+                    {
+                        rewardTrack?.Claim(false, result.Amount);
+                    }
                 },
                 true);
         }
@@ -756,6 +882,7 @@ namespace JuiceZuneloCash.Runtime.UI
             _board.ClearBoard();
             _session.NotifyRestart(afterFail);
             Toast("Table cleared.");
+            EnqueuePopup(ShowLevelStartHint);
         }
 
         private void ShowSettingsPopup()
@@ -770,7 +897,7 @@ namespace JuiceZuneloCash.Runtime.UI
                 () => ShowInfo("Reset saved data?", "All progress, levels and cash balance will be deleted. This cannot be undone.", "Reset", () => _boot.ClearSaveAndRestart(), true));
         }
 
-        private void PlayCashFly(double amount, Vector2 originLocal)
+        private void PlayCashFly(double amount, Vector2 originLocal, bool fromPopup = false)
         {
             if (!Application.isPlaying || _designRoot == null || _gameScreen == null || _session == null)
             {
@@ -779,10 +906,33 @@ namespace JuiceZuneloCash.Runtime.UI
 
             if (_cashFly == null)
             {
-                _cashFly = CashFlyEffect.Attach(_designRoot, _gameScreen, () => _session.Wallet.Balance);
+                _cashFly = CashFlyEffect.Attach(_designRoot, _gameScreen, () => _session.Wallet.Balance,
+                    () => _session != null && _session.Settings != null && _session.Settings.Sound);
             }
 
-            _cashFly.Play(amount, originLocal);
+            _cashFly.PopupBlocked = HasOpenRewardPopup;
+            _cashFly.Play(amount, originLocal, fromPopup);
+        }
+
+        private bool HasOpenRewardPopup()
+        {
+            if (_popups == null) return false;
+            foreach (RewardPopup popup in _popups.GetComponentsInChildren<RewardPopup>(false))
+            {
+                if (popup != null && popup.IsOpen) return true;
+            }
+            return false;
+        }
+
+        /// <summary>UICanvas 为 ScreenSpace-Overlay 时事件相机应为 null；世界坐标转屏幕坐标时才用主相机。</summary>
+        private Camera UiEventCamera
+        {
+            get
+            {
+                Canvas canvas = _designRoot != null ? _designRoot.GetComponentInParent<Canvas>() : null;
+                if (canvas != null) canvas = canvas.rootCanvas;
+                return canvas != null && canvas.renderMode != RenderMode.ScreenSpaceOverlay ? canvas.worldCamera : null;
+            }
         }
 
         private Vector2 WorldToDesignLocal(Vector2 worldPosition)
@@ -794,7 +944,7 @@ namespace JuiceZuneloCash.Runtime.UI
 
             Camera cam = _boot != null ? _boot.Camera : null;
             Vector2 screenPos = RectTransformUtility.WorldToScreenPoint(cam, worldPosition);
-            return RectTransformUtility.ScreenPointToLocalPointInRectangle(_designRoot, screenPos, cam, out Vector2 local)
+            return RectTransformUtility.ScreenPointToLocalPointInRectangle(_designRoot, screenPos, UiEventCamera, out Vector2 local)
                 ? local
                 : Vector2.zero;
         }
@@ -808,9 +958,8 @@ namespace JuiceZuneloCash.Runtime.UI
             }
 
             Transform originNode = _popups.Top.transform.Find("Frame/Money") ?? _popups.Top.transform.Find("Frame") ?? _popups.Top.transform;
-            Camera cam = _boot != null ? _boot.Camera : null;
-            Vector2 screenPos = RectTransformUtility.WorldToScreenPoint(cam, originNode.position);
-            _rewardClaimOriginLocal = RectTransformUtility.ScreenPointToLocalPointInRectangle(_designRoot, screenPos, cam, out Vector2 local)
+            Vector2 screenPos = RectTransformUtility.WorldToScreenPoint(UiEventCamera, originNode.position);
+            _rewardClaimOriginLocal = RectTransformUtility.ScreenPointToLocalPointInRectangle(_designRoot, screenPos, UiEventCamera, out Vector2 local)
                 ? local
                 : Vector2.zero;
         }

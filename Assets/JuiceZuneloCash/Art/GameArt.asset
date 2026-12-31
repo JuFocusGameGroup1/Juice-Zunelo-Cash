@@ -245,6 +245,10 @@ MonoBehaviour:
     Sprite: {fileID: 21300000, guid: c4dbbf023ca44399bfd2225318da819e, type: 3}
   - Name: title_tips
     Sprite: {fileID: 21300000, guid: 4b9a05b3ed94498abdec55f320468565, type: 3}
+  - Name: ui_pill
+    Sprite: {fileID: 21300000, guid: 9d139b179ee3b4ba3906e0cee650e24e, type: 3}
+  - Name: ui_round
+    Sprite: {fileID: 21300000, guid: f3474ae19852d4146b72c1ab852b56cd, type: 3}
   - Name: underline
     Sprite: {fileID: 21300000, guid: d0ca01bf6f7e4b4a8491bbf4845f9105, type: 3}
   _cupNames:
